@@ -22,6 +22,7 @@ Every module covered here is grounded directly in this repository: pure-C module
 | 8b | **How a Task Function Runs (creation, wake-up, `for (;;)`)** | [10-task-function-lifecycle.md](10-task-function-lifecycle.md) | Task function entered once, preamble runs once, wake-up = blocking call returning, worked example `echo_task` |
 | 8c | **How a Task Function Runs: Generic Version** | [11-task-function-lifecycle-generic.md](11-task-function-lifecycle-generic.md) | Same lesson with no project code: generic pseudocode, blocking-call table, common mistakes |
 | 8d | **Supervisor Task (`app/core/supervisor.c`)** | [12-supervisor-task.md](12-supervisor-task.md) | FSM instance, event loop, check-ins (`now`/`last`/`window_ms`), tcpip probe via lwIP callback, watchdog feeding, open `last > now` issue |
+| 8e | **Storage Task (`app/storage/`) with NOR flash + FatFs background** | [13-storage-task.md](13-storage-task.md) | Flash erase/program rules, FatFs window, JSON lines, `f_sync` trace to the chip, rotation, `storage_call`/`run_call`, driver data path not yet written |
 | 9 | **Low-Level Code Dossiers (`app/` Modules)** | [low-level/README.md](low-level/README.md) | Deep code-level decode of `app/io`, `json`, `log`, `mqtt`, `ota`, `proto`, `registry`, `storage` (Substack foundation) |
 
 ---
