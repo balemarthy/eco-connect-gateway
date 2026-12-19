@@ -128,4 +128,5 @@ See `docs/memory-budget.md` (flash 19 %, RAM 69 % with the IO layer) and `docs/a
 ## Licences
 
 Third-party code keeps its own licence; see `third_party/README.md`.
-The licence for the project's own code is to be added by the owner before the repository is made public.
+This repository is private and all rights are reserved (see `LICENSE`). Parts that are released
+publicly carry their own MIT licence; the process is in `docs/release/README.md`.

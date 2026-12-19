@@ -1,0 +1,15 @@
+Copyright (c) 2026 Vamsi Balemarthy. All rights reserved.
+
+This repository is private. No permission is granted to use, copy, modify, merge,
+publish, distribute, sublicense, or sell any part of it without the written
+permission of the copyright holder.
+
+Exceptions:
+
+1. Files under third_party/ belong to their original authors and keep their own
+   licences (see third_party/README.md and the licence files in each folder).
+
+2. Parts of this repository that the copyright holder releases publicly are
+   licensed separately, under the MIT licence, by a LICENSE file placed in
+   that released copy (see docs/release/README.md). A release copy's licence
+   applies to that copy only, not to this repository.
