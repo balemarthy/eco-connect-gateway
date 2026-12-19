@@ -7,6 +7,7 @@
 #   make DEMO=x     add one demo task: none (default) | tcp_echo | mqtt | plusio | ota
 #                   (output in build/demo-x/, see docs/demos/)
 #   make DEMO=ota OTA_STORE=ram      OTA image in RAM instead of the FatFs file (build/demo-ota-ram/)
+#   make DEMO=ota OTA_VERIFY=signed  OTA image must carry an ECDSA P-256 signature (build/demo-ota-signed/)
 #   make EXTRA_DEFS="-DNAME=value"   override a setting of app/config/app_config.h
 #
 # The toolchain (arm-none-eabi-*) and make must be on PATH. On Windows use build.ps1,
@@ -220,6 +221,25 @@ BUILD    := build/demo-ota-ram
 else ifneq ($(OTA_STORE),fatfs)
 $(error OTA_STORE=$(OTA_STORE) is not one of: fatfs ram)
 endif
+
+# make DEMO=ota OTA_VERIFY=signed : the image must end in an ECDSA P-256 signature (authenticity,
+# not just CRC32). Adds the vendored Mbed TLS 4.1 crypto (SHA-256 + ECDSA verify only), see
+# app/mbedtls/crypto_config.h and app/ota/ota_auth.h. Public key: app/ota/ota_pubkey.h.
+OTA_VERIFY ?= crc32
+ifeq ($(OTA_VERIFY),signed)
+MBED_DIR := third_party/mbedtls/tf-psa-crypto
+MBED_GEN := app/mbedtls/generated
+DEFS     += -DOTA_VERIFY=OTA_VERIFY_SIGNED -DTF_PSA_CRYPTO_CONFIG_FILE='"crypto_config.h"'
+INC      += -Iapp/mbedtls -I$(MBED_GEN) -I$(MBED_DIR)/include -I$(MBED_DIR)/core \
+            -I$(MBED_DIR)/drivers/builtin/include -I$(MBED_DIR)/drivers/builtin/src \
+            -I$(MBED_DIR)/dispatch -I$(MBED_DIR)/platform -I$(MBED_DIR)/utilities -I$(MBED_DIR)/extras
+SRC_DEMO += app/ota/ota_auth_psa.c $(MBED_GEN)/psa_crypto_driver_wrappers_no_static.c
+SRC_DEMO_3P += $(wildcard $(MBED_DIR)/core/*.c) $(wildcard $(MBED_DIR)/drivers/builtin/src/*.c) \
+               $(wildcard $(MBED_DIR)/platform/*.c) $(wildcard $(MBED_DIR)/utilities/*.c)
+BUILD    := $(BUILD)-signed
+else ifneq ($(OTA_VERIFY),crc32)
+$(error OTA_VERIFY=$(OTA_VERIFY) is not one of: crc32 signed)
+endif
 endif
 
 # make EXTRA_DEFS="-DMQTT_QOS=0 ..." : override any #ifndef setting of app/config/app_config.h
@@ -263,6 +283,10 @@ $(BUILD)/%.o: %.c Makefile
 # coreMQTT checks its parameters with assert(); with NDEBUG those become no-ops instead of
 # pulling newlib's __assert_func + fprintf into the image (the functions still return errors).
 $(BUILD)/$(MQTT_DIR)/%.o: CFLAGS += -DNDEBUG
+
+# the vendored crypto library is built with its own warning level (-w): it is not our code
+$(BUILD)/third_party/mbedtls/%.o: CFLAGS += -w
+$(BUILD)/app/mbedtls/generated/%.o: CFLAGS += -w
 
 $(BUILD)/%.o: %.s Makefile
 	@echo "AS  $<"

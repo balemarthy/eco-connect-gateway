@@ -12,9 +12,14 @@ licence files and headers. Project changes never go in this folder: configuratio
 | `lwip/` | lwIP TCP/IP stack (`src/` + FreeRTOS `sys_arch` from contrib) | 2.2.0 | BSD-3-Clause | step 08 |
 | `fatfs/` | FatFs generic FAT file system module | R0.16 | FatFs licence (BSD-style, 1 clause) | step 16 |
 | `coreMQTT/` | coreMQTT MQTT 3.1.1 client (`source/` + LICENSE, README, CHANGELOG, manifest) | v2.3.1+ (main-branch snapshot after v2.3.1) | MIT | ext-demos; linked only by `make DEMO=mqtt` |
+| `mbedtls/` | Mbed TLS 4.1.2 LTS, the crypto part only: `tf-psa-crypto/` core, drivers/builtin, drivers/p256-m, drivers/everest, include, platform, dispatch, utilities, extras (no TLS yet, no tests, no CMake files) | 4.1.2 (TF-PSA-Crypto `6315e15`) | Apache-2.0 OR GPL-2.0-or-later (we use it under Apache-2.0) | signed OTA; linked only by `make DEMO=ota OTA_VERIFY=signed` |
 
 Only the parts that the build needs are copied. FatFs: the template `ffconf.h` and
 `diskio.c` are not copied; ours are in `middleware/fatfs_port/` (an `ffconf.h` next to `ff.h`
 would be picked first by `#include "ffconf.h"`). The table is the single place to look up
 versions when you update a component. coreMQTT: its configuration header `core_mqtt_config.h`
 is in `app/mqtt/`; `source/include/stdbool.readme` / `stdint.readme` and the tests are not copied.
+
+Mbed TLS: configuration is `app/mbedtls/crypto_config.h`; the files its build generates from templates
+(driver wrappers, config checks) are kept in `app/mbedtls/generated/` (how: `app/mbedtls/README.md`). 3.6 LTS was
+not chosen because its support ends in March 2027 (4.1 LTS: March 2029). Licence texts: `mbedtls/LICENSE`.

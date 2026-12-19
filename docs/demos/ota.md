@@ -10,6 +10,7 @@ no bootloader, no bank swap. `ready` means "a verified image is stored", not "in
 | `ota_fsm.c/.h` | event-driven state machine IDLE -> REQUESTED -> DOWNLOADING -> VERIFYING -> READY / FAILED | yes (`tests/test_ota.c`) |
 | `ota_reasm.c/.h` | block bitmap: out of order, duplicates ignored, exact block length, size limits | yes |
 | `ota_crc32.c/.h` | CRC-32 (IEEE, zlib-compatible), nibble table | yes |
+| `ota_auth.h`, `ota_auth_psa.c/.h` | optional signature check (ECDSA P-256 / SHA-256), see below | yes (`tests/test_ota_auth.c`) |
 | `ota_storage.h` | store interface (open / write / read / close / abort / capacity) | - |
 | `ota_storage_fatfs.c/.h` | file `OTA.BIN` on the FatFs volume (default); every FatFs call runs in the storage task through `storage_call()` | compiled only |
 | `ota_storage_ram.c/.h` | RAM store (`make DEMO=ota OTA_STORE=ram`, 16 KB static buffer) | yes |
@@ -29,9 +30,53 @@ no bootloader, no bank swap. `ready` means "a verified image is stored", not "in
  READY / FAILED: REQUEST starts again, RESET -> IDLE.  Events invalid in a state are ignored.
 ```
 Verification: every block present, the store holds exactly the announced size, CRC-32 over
-the stored bytes equals the CRC given with `start`. SHA-256 is not built (`OTA_VERIFY_SHA256 0`);
-adding it means one more check in `verify()` with a small public-domain SHA-256 and the digest
-passed with `start`.
+the stored bytes equals the CRC given with `start`. That only proves the file was not damaged.
+
+## Signed images (`make DEMO=ota OTA_VERIFY=signed`)
+CRC-32 says nothing about who made the image: anyone who can reach the server can send an image
+and a matching CRC. With `OTA_VERIFY=signed` the image must also end in an **ECDSA P-256
+signature** made with a private key that never leaves the build machine; the firmware holds only
+the public key (`app/ota/ota_pubkey.h`).
+
+```
+| payload (the firmware, N bytes)  | signature, 64 bytes: r || s over SHA-256(payload) |
+```
+The server serves the whole file, the CRC-32 in `start` covers the whole file, and `verify()`
+hashes only the payload while reading the image back (the same single 64-byte-piece pass), then
+checks the trailer. Order: size, CRC-32 ("damaged in transit"), then signature ("not ours"). Any
+failure ends in `failed` with reason `signature missing` (file <= 64 bytes), `signature invalid`
+or `crypto error` (library or key problem: the image is refused, never accepted unchecked).
+
+| File | Role |
+|---|---|
+| `ota_auth.h` | the verifier interface (`begin / update / end / abort`); the state machine knows no crypto |
+| `ota_auth_psa.c/.h` | backend on Mbed TLS 4.1 (PSA API): SHA-256 + ECDSA verify, key import per check, one static pool for all allocations |
+| `ota_pubkey.h` | the public key. The committed file is an all-zero placeholder: a build with it refuses every image. |
+| `app/mbedtls/crypto_config.h` | what the library is built with: SHA-256, ECDSA verify, P-256, nothing else |
+| `tools/ota_sign.py` | `keygen` (key pair + header), `sign` (append the signature), `vectors` (test data) |
+
+```
+python3 tools/ota_sign.py keygen ~/keys/eco-ota-private.pem     # once; overwrites app/ota/ota_pubkey.h
+python3 tools/ota_sign.py sign   ~/keys/eco-ota-private.pem fw.bin fw.signed.bin
+make DEMO=ota OTA_VERIFY=signed            # serve fw.signed.bin, CRC-32 of fw.signed.bin in `start`
+```
+Keep the private key out of the repository (`*.pem` is git-ignored as a safety net).
+
+Cost (arm-none-eabi-gcc 13.3, -Os, `DEMO=ota` FatFs store): flash 108.0 KB -> 130.4 KB (+22.4 KB),
+RAM 94.0 KB -> 108.8 KB (+14.8 KB: 12 KB crypto pool, +1 KB task stack, ~1.3 KB library state);
+about 22 KB RAM stays free. `OTA_STORE=ram` plus `signed` leaves ~6 KB (95 % used): not advised.
+The pool needs ~8.7 KB on a 64-bit host (fails at 8 KB), default 12 KB; the Cortex-M figure is
+not measured. The task stack is 3 KB (deepest verify path 1164 bytes from the call graph); the
+board log line "stack never used" confirms it.
+
+What it does **not** give you: no anti-rollback (a genuine old image still verifies; the next step
+is a signed header with a version number), no secure boot (READY still means "stored", not
+"installed"), no key rotation or revocation, and the library is not thread-safe (only the OTA task
+may use it; a second user such as TLS needs a lock first).
+
+Tests: `tests/test_ota_auth.c` (state machine with a fake verifier at every size around the verify
+chunk; the real backend against an OpenSSL-made signature; flipped payload bit, flipped signature
+bit, shifted payload, zero signature, wrong key, placeholder key).
 
 ## Commands
 | Interface | Command |

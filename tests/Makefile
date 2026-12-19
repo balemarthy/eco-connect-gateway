@@ -7,6 +7,7 @@
 
 HOSTCC ?= gcc
 BUILD  := build
+.DEFAULT_GOAL := all
 
 ifeq ($(OS),Windows_NT)
 EXE := .exe
@@ -40,7 +41,32 @@ SRC_test_io := ../app/io/io_core.c ../app/io/io_mode_polled.c ../app/io/io_mode_
                ../app/io/io_mode_char_queue.c ../app/io/io_mode_zero_copy.c stubs/freertos_stub.c
 DEFS_test_io := -Istubs -I../app/io
 
-TESTS := test_json test_serial_protocol test_registry test_http test_fsm test_ota test_ota_http test_io
+# Signed OTA: state machine + real Mbed TLS backend. The vendored crypto library is built once
+# into $(BUILD)/mbedtls/*.o with the library's own (looser) warning level; only our code is -Werror.
+MBED      := ../third_party/mbedtls/tf-psa-crypto
+MBED_GEN  := ../app/mbedtls/generated
+MBED_CFG  := -DTF_PSA_CRYPTO_CONFIG_FILE='"crypto_config.h"' -I../app/mbedtls
+MBED_INC  := -I$(MBED_GEN) -I$(MBED)/include -I$(MBED)/core -I$(MBED)/drivers/builtin/include \
+             -I$(MBED)/drivers/builtin/src -I$(MBED)/dispatch -I$(MBED)/platform \
+             -I$(MBED)/utilities -I$(MBED)/extras
+MBED_SRCS := $(wildcard $(MBED)/core/*.c) $(wildcard $(MBED)/drivers/builtin/src/*.c) \
+             $(wildcard $(MBED)/platform/*.c) $(wildcard $(MBED)/utilities/*.c) \
+             $(MBED_GEN)/psa_crypto_driver_wrappers_no_static.c
+MBED_OBJS := $(patsubst %.c,$(BUILD)/mbedtls/%.o,$(notdir $(MBED_SRCS)))
+vpath %.c $(sort $(dir $(MBED_SRCS)))
+
+$(BUILD)/mbedtls/%.o: %.c
+	@mkdir -p $(BUILD)/mbedtls
+	$(HOSTCC) -std=gnu11 -O1 -w $(MBED_CFG) $(MBED_INC) -c $< -o $@
+
+SRC_test_ota_auth := ../app/ota/ota_fsm.c ../app/ota/ota_reasm.c ../app/ota/ota_crc32.c \
+                     ../app/ota/ota_storage_ram.c ../app/ota/ota_auth_psa.c
+DEFS_test_ota_auth := $(MBED_CFG) -isystem$(MBED_GEN) -isystem$(MBED)/include -isystem$(MBED)/dispatch \
+                     -isystem$(MBED)/drivers/builtin/include
+OBJS_test_ota_auth := $(MBED_OBJS)
+$(BUILD)/test_ota_auth$(EXE): $(MBED_OBJS)
+
+TESTS := test_json test_serial_protocol test_registry test_http test_fsm test_ota test_ota_http test_io test_ota_auth
 
 BINS := $(addprefix $(BUILD)/,$(addsuffix $(EXE),$(TESTS)))
 
@@ -53,7 +79,7 @@ test: $(BINS)
 
 $(BUILD)/%$(EXE): %.c test_util.h Makefile
 	@mkdir -p $(BUILD)
-	$(HOSTCC) $(CFLAGS) $(DEFS_$*) $< $(SRC_$*) -o $@
+	$(HOSTCC) $(CFLAGS) $(DEFS_$*) $< $(SRC_$*) $(OBJS_$*) -o $@
 
 clean:
 	rm -rf $(BUILD)

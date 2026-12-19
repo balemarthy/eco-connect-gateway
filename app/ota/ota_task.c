@@ -1,6 +1,7 @@
 /*
  * OTA demo task (make DEMO=ota): downloads an image over HTTP Range requests into
- * the selected store and verifies size + CRC32. No flash write, no bootloader, no
+ * the selected store and verifies size + CRC32 (and, with OTA_VERIFY=signed, an ECDSA
+ * P-256 signature trailer, app/ota/ota_auth.h). No flash write, no bootloader, no
  * bank swap: READY means "a verified image is stored".
  *
  * Commands (registry, so serial link and HTTP behave the same):
@@ -29,6 +30,10 @@
 #include "ota_http.h"
 #include "ota_storage_fatfs.h"
 #include "ota_storage_ram.h"
+#if OTA_VERIFY == OTA_VERIFY_SIGNED
+#include "ota_auth_psa.h"
+#include "ota_pubkey.h"
+#endif
 #include "registry.h"
 #include "supervisor.h"
 
@@ -66,6 +71,18 @@ static ota_ram_store_t ram_store;
 static uint8_t         image_ram[OTA_MAX_IMAGE_SIZE];
 #endif
 static uint8_t       block_buf[OTA_BLOCK_SIZE];
+#if OTA_VERIFY == OTA_VERIFY_SIGNED
+static ota_auth_t      auth;
+static ota_auth_psa_t  auth_ctx;
+
+/* If the crypto library cannot start, images are refused, never accepted unchecked. */
+static ota_auth_status_t deny_begin(void *ctx)
+{
+    (void)ctx;
+    return OTA_AUTH_ERROR;
+}
+static const ota_auth_t auth_deny = { "deny-all", deny_begin, NULL, NULL, NULL, NULL };
+#endif
 
 static char          url_text[OTA_URL_MAX];      /* written by the ota_url setter */
 static ota_snap_t    snap;
@@ -355,6 +372,15 @@ void demo_start(void)
     ota_storage_ram_init(&store, &ram_store, image_ram, (uint32_t)sizeof image_ram);
 #endif
     ota_fsm_init(&fsm, &store, OTA_BLOCK_SIZE, OTA_IMAGE_LIMIT);
+#if OTA_VERIFY == OTA_VERIFY_SIGNED
+    if (ota_auth_psa_init(&auth, &auth_ctx, OTA_PUBKEY)) {
+        ota_fsm_set_auth(&fsm, &auth);
+        LOG_I("ota: images must be signed (%s)", auth.name);
+    } else {
+        ota_fsm_set_auth(&fsm, &auth_deny);
+        LOG_E("ota: crypto library did not start, every image will be refused");
+    }
+#endif
 
     q = xQueueCreateStatic(OTA_CMD_DEPTH, sizeof(ota_cmd_t), q_storage, &q_ctrl);
     configASSERT(q != NULL);

@@ -567,7 +567,8 @@ the logic they would contain sits in a tested module (e.g. `ota_task.c` only seq
 
 ## 6. Review: open decisions and risks
 1. Security: HTTP, serial, MQTT and OTA accept commands from anyone on the LAN. OTA verifies integrity
-   only. Next: signed images (ECDSA over SHA-256) before any install path; a TLS stack adds tens of KB
+   only by default; `make DEMO=ota OTA_VERIFY=signed` adds an ECDSA P-256 signature check (docs/demos/ota.md:
+   +22 KB flash, +15 KB RAM). Still open: anti-rollback and secure boot before any install path; a TLS stack adds tens of KB
    of flash and RAM (estimate, not measured here) against about 40 KB of free RAM in the default build.
 2. RAM headroom: 68.8 % default, 71.7-72.6 % with a demo. The OTA image goes to the FatFs file, not RAM;
    the RAM store (`OTA_STORE=ram`, 83 %) is a bench option only.

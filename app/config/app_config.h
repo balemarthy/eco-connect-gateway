@@ -105,22 +105,36 @@
 #ifndef OTA_MAX_IMAGE_SIZE
 #define OTA_MAX_IMAGE_SIZE      (16UL * 1024UL)  /* RAM store only (OTA_STORE=ram): static buffer */
 #endif
-/* OTA task stack. Static estimate (gcc -fstack-usage + call graph, docs/demos/ota.md):
-   ~1.1 KB worst case (ota_task -> log_write -> newlib vsnprintf, or -> fetch -> netconn
-   calls, plus the FPU context frame). FatFs runs in the storage task, not here.
-   Each download logs "stack never used N of 2048 bytes" to confirm it on the board. */
-#ifndef OTA_TASK_STACK_WORDS
-#define OTA_TASK_STACK_WORDS    512U
-#endif
 #define OTA_URL_MAX             96U
 #define OTA_HTTP_TIMEOUT_MS     5000U            /* per block request */
 #define OTA_BLOCK_RETRIES       3U
 
-/* verification: size + CRC32 is always done; SHA-256 is not built (see docs/demos/ota.md) */
+/* verification: size + CRC32 is always done (damage in transit).
+   OTA_VERIFY_SIGNED additionally requires an ECDSA P-256 signature trailer (authenticity):
+   make DEMO=ota OTA_VERIFY=signed. Needs the vendored Mbed TLS (third_party/mbedtls) and the
+   public key in app/ota/ota_pubkey.h (python3 tools/ota_sign.py keygen). Image format: app/ota/ota_auth.h. */
 #define OTA_VERIFY_CRC32        1
-#define OTA_VERIFY_SHA256       0
+#define OTA_VERIFY_SIGNED       2
 #ifndef OTA_VERIFY
 #define OTA_VERIFY              OTA_VERIFY_CRC32
+#endif
+/* static buffer for all Mbed TLS allocations: hash + ECDSA P-256 verify needs ~8.7 KB on a
+   64-bit host (fails at 8 KB), see app/ota/ota_auth_psa.c */
+#ifndef OTA_CRYPTO_POOL_BYTES
+#define OTA_CRYPTO_POOL_BYTES   12288U
+#endif
+/* OTA task stack. Static estimate (gcc -fstack-usage + call graph, docs/demos/ota.md):
+   ~1.1 KB worst case (ota_task -> log_write -> newlib vsnprintf, or -> fetch -> netconn
+   calls, plus the FPU context frame). FatFs runs in the storage task, not here.
+   OTA_VERIFY=signed: verify (ota_fsm -> psa_verify_hash -> ecp_mul) adds ~1.2 KB on top of the
+   frames above it (-fcallgraph-info=su, deepest path 1164 bytes), so 3 KB.
+   Each download logs "stack never used N of M bytes" to confirm it on the board. */
+#ifndef OTA_TASK_STACK_WORDS
+#if OTA_VERIFY == OTA_VERIFY_SIGNED
+#define OTA_TASK_STACK_WORDS    768U
+#else
+#define OTA_TASK_STACK_WORDS    512U
+#endif
 #endif
 
 /* image store: a file on the FatFs volume (default, make DEMO=ota) or a RAM buffer

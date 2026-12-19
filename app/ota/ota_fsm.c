@@ -11,7 +11,8 @@ static const char *const state_names[OTA_STATE_COUNT] = {
 
 static const char *const reason_names[OTA_R_COUNT] = {
     "none", "aborted", "empty image", "image too large", "storage error",
-    "transport error", "size mismatch", "crc mismatch"
+    "transport error", "size mismatch", "crc mismatch",
+    "signature missing", "signature invalid", "crypto error"
 };
 
 const char *ota_state_name(ota_state_t s)
@@ -33,6 +34,11 @@ void ota_fsm_init(ota_fsm_t *f, const ota_storage_t *st, uint32_t block_size, ui
     f->state = OTA_IDLE;
 }
 
+void ota_fsm_set_auth(ota_fsm_t *f, const ota_auth_t *auth)
+{
+    f->auth = auth;
+}
+
 bool ota_fsm_active(const ota_fsm_t *f)
 {
     return f->state == OTA_REQUESTED || f->state == OTA_DOWNLOADING || f->state == OTA_VERIFYING;
@@ -48,34 +54,92 @@ static void fail(ota_fsm_t *f, ota_reason_t reason)
     f->state = OTA_FAILED;
 }
 
-/* every block present, the store holds image_size bytes, CRC over the stored image */
+/* auth backend failed or refused: drop the hash in progress, record why */
+static void fail_auth(ota_fsm_t *f, ota_reason_t reason)
+{
+    if (f->auth->abort != NULL) {
+        f->auth->abort(f->auth->ctx);
+    }
+    fail(f, reason);
+}
+
+/*
+ * every block present, the store holds image_size bytes, CRC over the stored image.
+ * With an auth backend the image is payload + OTA_SIG_LEN trailer: the same single read
+ * pass also feeds the payload to the hash and collects the trailer; the signature is checked
+ * last, after the cheap CRC test, so "damaged in transit" and "not signed by us" are told apart.
+ */
 static void verify(ota_fsm_t *f)
 {
     uint8_t chunk[VERIFY_CHUNK];
+    uint8_t sig[OTA_SIG_LEN];
     uint32_t crc = OTA_CRC32_INIT;
     uint32_t size = f->ra.image_size;
+    uint32_t payload = size;                  /* bytes covered by the signature */
 
     if (!ota_reasm_complete(&f->ra) || ota_reasm_next_missing(&f->ra) >= 0) {
         fail(f, OTA_R_SIZE_MISMATCH);
         return;
     }
+    if (f->auth != NULL) {
+        if (size <= OTA_SIG_LEN) {
+            fail(f, OTA_R_SIG_MISSING);
+            return;
+        }
+        payload = size - OTA_SIG_LEN;
+        if (f->auth->begin(f->auth->ctx) != OTA_AUTH_OK) {
+            fail(f, OTA_R_CRYPTO);
+            return;
+        }
+    }
     for (uint32_t off = 0U; off < size; off += VERIFY_CHUNK) {
         size_t n = (size - off < VERIFY_CHUNK) ? (size_t)(size - off) : VERIFY_CHUNK;
         if (f->st->read(f->st->ctx, off, chunk, n) != OTA_ST_OK) {
-            fail(f, OTA_R_STORAGE);
+            if (f->auth != NULL) {
+                fail_auth(f, OTA_R_STORAGE);
+            } else {
+                fail(f, OTA_R_STORAGE);
+            }
             return;
         }
         crc = ota_crc32_update(crc, chunk, n);
+        if (f->auth != NULL) {
+            size_t in_payload = (off >= payload) ? 0U :
+                                ((payload - off < n) ? (size_t)(payload - off) : n);
+            if (in_payload > 0U &&
+                f->auth->update(f->auth->ctx, chunk, in_payload) != OTA_AUTH_OK) {
+                fail_auth(f, OTA_R_CRYPTO);
+                return;
+            }
+            if (in_payload < n) {             /* the rest of this chunk is the trailer */
+                memcpy(&sig[(off + in_payload) - payload], &chunk[in_payload], n - in_payload);
+            }
+        }
     }
     /* one byte past the end must be refused: the store holds exactly image_size bytes */
     if (f->st->read(f->st->ctx, size, chunk, 1U) == OTA_ST_OK) {
-        fail(f, OTA_R_SIZE_MISMATCH);
+        if (f->auth != NULL) {
+            fail_auth(f, OTA_R_SIZE_MISMATCH);
+        } else {
+            fail(f, OTA_R_SIZE_MISMATCH);
+        }
         return;
     }
     f->computed_crc = ota_crc32_final(crc);
     if (f->computed_crc != f->expected_crc) {
-        fail(f, OTA_R_CRC_MISMATCH);
+        if (f->auth != NULL) {
+            fail_auth(f, OTA_R_CRC_MISMATCH);
+        } else {
+            fail(f, OTA_R_CRC_MISMATCH);
+        }
         return;
+    }
+    if (f->auth != NULL) {
+        ota_auth_status_t as = f->auth->end(f->auth->ctx, sig);
+        if (as != OTA_AUTH_OK) {
+            fail(f, (as == OTA_AUTH_BAD_SIGNATURE) ? OTA_R_SIG_INVALID : OTA_R_CRYPTO);
+            return;
+        }
     }
     f->state = OTA_READY;
 }

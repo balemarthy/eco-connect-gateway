@@ -12,7 +12,8 @@
  * The transport (HTTP Range on the target, the test code on the host) feeds events;
  * the image goes into an ota_storage_t backend; verification = every block present,
  * stored size == announced size, CRC32 over the stored bytes == the CRC given with
- * REQUEST. Events not valid in the current state are ignored (OTA_FSM_IGNORED) and
+ * REQUEST. With an ota_auth_t set (ota_fsm_set_auth) the image must also end in a valid
+ * signature over everything before it; a bad or missing one fails the image. Events not valid in the current state are ignored (OTA_FSM_IGNORED) and
  * change nothing, so a late block after an abort is harmless.
  */
 #ifndef OTA_FSM_H
@@ -22,6 +23,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ota_auth.h"
 #include "ota_reasm.h"
 #include "ota_storage.h"
 
@@ -54,6 +56,9 @@ typedef enum {
     OTA_R_TRANSPORT,         /* server unreachable, bad response, retries used up */
     OTA_R_SIZE_MISMATCH,
     OTA_R_CRC_MISMATCH,
+    OTA_R_SIG_MISSING,       /* signed mode: image too short to hold payload + signature */
+    OTA_R_SIG_INVALID,       /* signature does not verify: not our key, or payload changed */
+    OTA_R_CRYPTO,            /* verifier unusable (library / key error): refuse the image */
     OTA_R_COUNT
 } ota_reason_t;
 
@@ -82,10 +87,13 @@ typedef struct {
     bool          store_open;
     ota_blk_status_t last_block;   /* result of the last BLOCK event */
     const ota_storage_t *st;
+    const ota_auth_t    *auth;      /* NULL: CRC32 only. Set: signature required too */
     ota_reasm_t   ra;
 } ota_fsm_t;
 
 void ota_fsm_init(ota_fsm_t *f, const ota_storage_t *st, uint32_t block_size, uint32_t max_size);
+/* require a valid signature (image = payload + OTA_SIG_LEN trailer) in addition to size + CRC32 */
+void ota_fsm_set_auth(ota_fsm_t *f, const ota_auth_t *auth);
 ota_fsm_result_t ota_fsm_post(ota_fsm_t *f, const ota_event_t *ev);
 
 /* convenience wrappers around ota_fsm_post() */
