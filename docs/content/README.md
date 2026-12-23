@@ -8,6 +8,7 @@ Teaching notes for mentees live in [../teaching/](../teaching/). Content files h
 
 | File | What it is | Status |
 |---|---|---|
+| [series-plan.md](series-plan.md) | The article sequence (Parts 0-4, 24 articles), source file and status for each, publishing rules | proposal, 2026-12-23 |
 | [rfc-map.md](rfc-map.md) | Every enabled lwIP feature, its RFC and section, the lwIP file and function that implements it, and where this build deviates | first draft, verified 2026-12-19 |
 
 ## Shape of an article source file

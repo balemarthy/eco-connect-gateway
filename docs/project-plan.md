@@ -34,7 +34,7 @@ The repo should answer the question a client silently asks: *"Can this person so
 | Designs RTOS firmware with a clean architecture | FreeRTOS tasks with static allocation, supervisor and watchdog, architecture doc ([architecture-design.md](architecture-design.md)) | needs a one-page summary and diagram at the top of the README |
 | Makes code testable | pure-C modules built both for the MCU and on the host; host test suites (`make test`) | no CI, so nobody sees the tests pass |
 | Understands networking at protocol level | lwIP integration, RFC map, TCP/UDP/ARP notes | evidence is documentation, not yet a measured result (throughput, latency, memory) |
-| Knows security basics | OTA with CRC32; honest "integrity only" note in the review | **no authenticity yet** (signed images are the fix) |
+| Knows security basics | OTA with CRC32, plus ECDSA P-256 signed images (`OTA_VERIFY=signed`, Mbed TLS 4.1.2, 103 host checks) | not yet run on the board; no anti-rollback or secure boot |
 | Respects constraints | [memory-budget.md](memory-budget.md) with per-owner RAM table | the budget should be re-measured after each change and linked from the README |
 | Communicates well | teaching notes 01-15, content files | needs one client-facing case study |
 | Works with third-party code responsibly | `third_party/` held unmodified, versions listed | root `LICENSE` (all rights reserved) added 2026-12-19; released bits get MIT, see [release/README.md](release/README.md) |
@@ -78,10 +78,10 @@ These are ideas to test against what clients ask you for. They are not commitmen
 | 1 | W25Q data path (`w25q_read`, `w25q_page_program`, `w25q_sector_erase`) is a mentee task. Until it is written, `f_mount` fails and the storage task logs "no media". | [w25q.c](../drivers/w25q/w25q.c) | blocks the file log and the FatFs OTA store |
 | 2 | ~~Supervisor false stall~~ **fixed 2026-12-23**: a check-in landing after `now` was sampled made `now - last` wrap. Now `sup_window_missed()` treats a `last` ahead of `now` as fresh; `tests/test_supervisor.c` fails 13 of 24 checks on the old code and passes on the new. Not reproduced on the board. | [sup_window.h](../app/core/sup_window.h) | closed |
 | 3 | Flash wear: every `f_sync` rewrites the data and directory sectors. At the default 2 s sample and 16 lines per sync, the directory sector reaches 100 000 erases in about 37 days (assumes the typical datasheet endurance; **unverified**). | [storage_task.c](../app/storage/storage_task.c) | medium once item 1 is done |
-| 4 | OTA authenticity: the expected CRC/hash arrives over the same open channel as the image. | [architecture-design.md, section 6](architecture-design.md) | high for any "secure OTA" claim |
+| 4 | ~~OTA authenticity~~ **signature check done 2026-12-23** (`make DEMO=ota OTA_VERIFY=signed`). Still open: anti-rollback (signed version header), secure boot, key rotation; pool and stack not measured on the Cortex-M. | [demos/ota.md](demos/ota.md) | medium |
 | 5 | TCP initial sequence numbers are predictable (no `LWIP_HOOK_TCP_ISN`), and IP reassembly is off (a deliberate break of an RFC 1122 MUST). | [rfc-map.md](content/rfc-map.md) | low as a defect, high as article material |
 | 6 | Hardware evidence for the IO layer is open: "compiled and host-tested only". | [architecture-design.md, section 6](architecture-design.md) | medium for credibility |
-| 7 | Uncommitted files from another tool: `app/mbedtls/mbedtls_config.h`, `docs/teaching/14-*.md`, `docs/teaching/15-*.md`. Note 14 has not been reviewed. Note 15 and the config file carry the "no RTC" imprecision and the "fits cleanly" TLS claim (see 4.2). | working tree | low |
+| 7 | Files from another tool, committed 2026-12-23 with status banners: `app/mbedtls/mbedtls_config.h` (unused), note 15 (superseded), note 14 (not yet reviewed). | `docs/teaching/` | low |
 
 ---
 
@@ -110,9 +110,9 @@ The earlier plan was SHA-256, then TLS. The recommended order puts authenticity 
 
 | Stage | Content | Why this order | Effort |
 |---|---|---|---|
-| **1A** | SHA-256 wrapper, host tests against known vectors | smallest step, no heap | S |
-| **1B** | `MEMORY_BUFFER_ALLOC` static allocator with a peak-usage printout | needed by every later stage; gives the real RAM number | S |
-| **1C** | **ECDSA P-256 signature verification of the OTA image**, public key in the firmware | real authenticity. To my recollection the verify call takes no random-number source, so this avoids the missing hardware RNG (**confirm in the 3.6 source when vendored**) | M |
+| **1A** | SHA-256 wrapper, host tests against known vectors (**done 2026-12-23**, via PSA `psa_hash_*`) | smallest step, no heap | S |
+| **1B** | `MEMORY_BUFFER_ALLOC` static allocator (**done 2026-12-23**: 12 KB pool; verify fails at 8192 B and works from 8704 B on the host; the library's peak counter reads low) | needed by every later stage; gives the real RAM number | S |
+| **1C** | **ECDSA P-256 signature verification of the OTA image**, public key in the firmware (**done 2026-12-23**, Mbed TLS 4.1.2 rather than 3.6; verify needs no RNG, confirmed: an external-RNG stub that refuses is enough). +22.4 KB flash, +14.8 KB RAM | real authenticity | M |
 | **2A/2B** | TLS 1.2 over `netconn` (PSK first, then ECDHE-ECDSA with X.509) | only after a measured RAM peak. 128 KB minus 90 216 B is about 40.8 KB free, about 35.9 KB with `DEMO=mqtt`; a full ECDHE-ECDSA handshake is likely to need most of it | L |
 
 Corrections to carry into the existing draft notes:
