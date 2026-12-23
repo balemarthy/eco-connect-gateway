@@ -76,7 +76,7 @@ These are ideas to test against what clients ask you for. They are not commitmen
 | # | Item | Where | Severity |
 |---|---|---|---|
 | 1 | W25Q data path (`w25q_read`, `w25q_page_program`, `w25q_sector_erase`) is a mentee task. Until it is written, `f_mount` fails and the storage task logs "no media". | [w25q.c](../drivers/w25q/w25q.c) | blocks the file log and the FatFs OTA store |
-| 2 | Suspected supervisor false stall: `now` is sampled before the check loop, so a check-in landing after it makes `now - last` wrap to a huge value. Read from the code, **not reproduced**. Fix: signed difference, plus a host test. | [supervisor.c:119, 134](../app/core/supervisor.c#L119) | medium; could reset the board |
+| 2 | ~~Supervisor false stall~~ **fixed 2026-12-23**: a check-in landing after `now` was sampled made `now - last` wrap. Now `sup_window_missed()` treats a `last` ahead of `now` as fresh; `tests/test_supervisor.c` fails 13 of 24 checks on the old code and passes on the new. Not reproduced on the board. | [sup_window.h](../app/core/sup_window.h) | closed |
 | 3 | Flash wear: every `f_sync` rewrites the data and directory sectors. At the default 2 s sample and 16 lines per sync, the directory sector reaches 100 000 erases in about 37 days (assumes the typical datasheet endurance; **unverified**). | [storage_task.c](../app/storage/storage_task.c) | medium once item 1 is done |
 | 4 | OTA authenticity: the expected CRC/hash arrives over the same open channel as the image. | [architecture-design.md, section 6](architecture-design.md) | high for any "secure OTA" claim |
 | 5 | TCP initial sequence numbers are predictable (no `LWIP_HOOK_TCP_ISN`), and IP reassembly is off (a deliberate break of an RFC 1122 MUST). | [rfc-map.md](content/rfc-map.md) | low as a defect, high as article material |
@@ -98,7 +98,7 @@ Effort is relative: **S** = a session or two, **M** = several sessions, **L** = 
 | Check whether the GitHub repo was ever public and set it private | visibility confirmed; anything that was public is treated as public | S |
 | CI on GitHub Actions: `make test` on every push, ARM build for `DEMO=none` | green badge in the README | S to M |
 | README as a pitch page: what it is, the architecture picture, the numbers (flash, RAM, test counts), links to evidence | a stranger understands the project in two minutes | S |
-| Fix the supervisor race with a host test (open item 2) | a test fails before the fix and passes after | S |
+| Fix the supervisor race with a host test (open item 2) | **done 2026-12-23** (13 of 24 checks fail on the old code, all pass after) | S |
 | Evidence ledger: one page listing each claim, the artefact that proves it, and its status (host-tested, built, on hardware) | every README claim has a row | S |
 | Client-facing case study ("a watchdog-supervised gateway, with the numbers") | one page, no jargon dump | S |
 | Re-measure and publish the memory budget per release | `memory-budget.md` matches the current build | S |

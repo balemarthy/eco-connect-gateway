@@ -13,7 +13,11 @@
 #include "gateway_fsm.h"
 #include "iwdg.h"
 #include "net_init.h"
+#include "sup_window.h"
 #include "supervisor.h"
+
+/* sup_window_missed() works on 32-bit ticks (configTICK_TYPE_WIDTH_IN_BITS) */
+_Static_assert(sizeof(TickType_t) == sizeof(uint32_t), "supervisor expects a 32-bit tick");
 
 #define SUP_STACK_WORDS   512U
 #define SUP_PRIORITY      (tskIDLE_PRIORITY + 1U)
@@ -128,10 +132,11 @@ static void supervisor_task(void *arg)
             tcpip_id = sup_register("tcpip", SUP_TCPIP_WINDOW);
         }
 
-        /* 3. check-ins */
+        /* 3. check-ins. A task may check in (or register, as in step 2) after `now` was
+         * sampled; sup_window_missed() treats that newer `last` as fresh, not as a wrap. */
         bool all_ok = true;
         for (uint8_t i = 0U; i < n_entries; i++) {
-            if ((now - entries[i].last) > entries[i].window_ticks) {
+            if (sup_window_missed(now, entries[i].last, entries[i].window_ticks)) {
                 all_ok = false;
                 if (!tripped) {
                     LOG_E("task %s missed", entries[i].name);

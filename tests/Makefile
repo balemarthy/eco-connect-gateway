@@ -27,6 +27,8 @@ SRC_test_http := ../app/http/http_router.c ../app/http/http_response.c ../app/re
                  ../app/json/json_writer.c ../app/json/json_parser.c
 
 SRC_test_fsm := ../app/core/gateway_fsm.c
+# supervisor window check is header-only (app/core/sup_window.h)
+SRC_test_supervisor :=
 
 # OTA demo core (pure C): CRC32, block reassembly, RAM store, download state machine
 SRC_test_ota := ../app/ota/ota_crc32.c ../app/ota/ota_reasm.c ../app/ota/ota_storage_ram.c \
@@ -66,7 +68,8 @@ DEFS_test_ota_auth := $(MBED_CFG) -isystem$(MBED_GEN) -isystem$(MBED)/include -i
 OBJS_test_ota_auth := $(MBED_OBJS)
 $(BUILD)/test_ota_auth$(EXE): $(MBED_OBJS)
 
-TESTS := test_json test_serial_protocol test_registry test_http test_fsm test_ota test_ota_http test_io test_ota_auth
+TESTS := test_json test_serial_protocol test_registry test_http test_fsm test_supervisor test_ota test_ota_http \
+         test_io test_ota_auth
 
 BINS := $(addprefix $(BUILD)/,$(addsuffix $(EXE),$(TESTS)))
 

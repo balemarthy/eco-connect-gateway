@@ -13,8 +13,8 @@ Not in the classic pattern sense, but the supervisor module behaves like a singl
 
 | Step | Where | What it does |
 |---|---|---|
-| **Creation (allocation)** | `static gw_fsm_t fsm;` at [supervisor.c:38](../../app/core/supervisor.c#L38) | The object exists from program start, in `.bss`, zero-filled by the startup code. No function is called. |
-| **Initialisation** | `gw_fsm_init(&fsm)` at [supervisor.c:160](../../app/core/supervisor.c#L160), inside `sup_start()` | Sets the fields to their start values (state `GW_IDLE`, flags cleared). |
+| **Creation (allocation)** | `static gw_fsm_t fsm;` at [supervisor.c:42](../../app/core/supervisor.c#L42) | The object exists from program start, in `.bss`, zero-filled by the startup code. No function is called. |
+| **Initialisation** | `gw_fsm_init(&fsm)` at [supervisor.c:165](../../app/core/supervisor.c#L165), inside `sup_start()` | Sets the fields to their start values (state `GW_IDLE`, flags cleared). |
 
 - The instance has file scope and internal linkage. Other files reach it only through `gw_post()` and `gw_state()`.
 - There is no `get_instance()` and no runtime "create if missing" logic.
@@ -29,14 +29,14 @@ Why sharing is safe: only `supervisor_task` touches `fsm` after startup. Other t
 
 ## 2. What `supervisor_task` Does
 
-One loop, two jobs ([supervisor.c:94](../../app/core/supervisor.c#L94)):
+One loop, two jobs ([supervisor.c:98](../../app/core/supervisor.c#L98)):
 
 1. **Track the gateway state** (IDLE, SAMPLING, CONNECTED, REPORTING, FAULT) from events other tasks post.
 2. **Keep the watchdog.** Check that every important task is still alive, and feed the hardware watchdog only while they all are.
 
 ### Two background ideas
 
-**Check-ins.** Each long-running task calls `sup_register("name", window_ms)` once ("I promise to report in at least every `window_ms`"), then calls `sup_checkin(id)` from its loop. That call only stores the current tick count in `entries[id].last` ([supervisor.c:57-61](../../app/core/supervisor.c#L57-L61)). A hung task stops updating it.
+**Check-ins.** Each long-running task calls `sup_register("name", window_ms)` once ("I promise to report in at least every `window_ms`"), then calls `sup_checkin(id)` from its loop. That call only stores the current tick count in `entries[id].last` ([supervisor.c:61-65](../../app/core/supervisor.c#L61-L65)). A hung task stops updating it.
 
 **The IWDG.** The independent watchdog is a hardware countdown. If nobody feeds it within 2000 ms (`SUP_IWDG_TIMEOUT_MS`), the chip resets. The supervisor is the only code that feeds it. The supervisor never resets the board itself: it just stops feeding.
 
@@ -75,7 +75,7 @@ if (xQueueReceive(ev_q, &e, pdMS_TO_TICKS(SUP_PERIOD_MS)) == pdPASS) {
 - Other tasks send events with `gw_post()`: the sensor task posts `READING_OK` / `READING_FAIL`, the network code `LINK_UP` / `LINK_DOWN`, the HTTP and serial tasks `REPORT`.
 - The first `xQueueReceive` waits up to 250 ms (`SUP_PERIOD_MS`). If an event arrives the task wakes at once. If not, it times out and carries on. **The wait is the loop's heartbeat**: the body runs at least every 250 ms with no separate timer.
 - The inner loop drains any other waiting events with zero wait.
-- `apply()` ([supervisor.c:84](../../app/core/supervisor.c#L84)) runs the pure-C FSM, logs `OLD -> NEW (event)` when the state changes, and copies the state to `cur_state`.
+- `apply()` ([supervisor.c:88](../../app/core/supervisor.c#L88)) runs the pure-C FSM, logs `OLD -> NEW (event)` when the state changes, and copies the state to `cur_state`.
 
 The FSM keeps a few flags (`have_reading`, `link_up`, `reporting`, `stalled`, `fail_run`) and derives the state from them in priority order:
 
@@ -143,7 +143,7 @@ All three are measured in **FreeRTOS ticks**. `configTICK_RATE_HZ` is 1000 ([Fre
 | `window_ms` | argument of `sup_register` | the task, once | The longest silence the task may have, in ms |
 | `window_ticks` | `entries[i].window_ticks` | `sup_register`, once, via `pdMS_TO_TICKS` | The same, in ticks. Never changes afterwards. |
 | `last` | `entries[i].last` | `sup_register` (initial value) and every `sup_checkin` | Tick count of the latest check-in |
-| `now` | local in `supervisor_task` ([supervisor.c:119](../../app/core/supervisor.c#L119)) | the supervisor, once per pass | Tick count when this pass started |
+| `now` | local in `supervisor_task` ([supervisor.c:123](../../app/core/supervisor.c#L123)) | the supervisor, once per pass | Tick count when this pass started |
 
 `last` is `volatile` because other tasks write it while the supervisor reads it. `now` is sampled once per pass and reused for every comparison in that pass, so every task is judged against the same instant.
 
@@ -172,20 +172,23 @@ The code is `(now - entries[i].last) > window_ticks`, not `now > last + window_t
 
 ### Where the numbers meet
 
-- **At registration** `last` is set to the current tick ([supervisor.c:50](../../app/core/supervisor.c#L50)), so a new task gets a full window to reach its first check-in.
+- **At registration** `last` is set to the current tick ([supervisor.c:54](../../app/core/supervisor.c#L54)), so a new task gets a full window to reach its first check-in.
 - **The window must exceed the longest legitimate gap** between check-ins in that task's loop (longest blocking call plus longest piece of real work).
 - **Detection is not instant.** The supervisor looks every ~250 ms, so a miss is noticed up to 250 ms after the window expires.
 - **Worst case from a task's last check-in to reset:** about `window + up to 250 ms + up to 2 s` (the IWDG resets 2000 ms after its last feed).
 
-### Suspected flaw (read from the code, not run or tested)
+### The `last > now` race (fixed 2026-12-23)
 
-`now` is sampled at [supervisor.c:119](../../app/core/supervisor.c#L119) but used later in the same pass at [supervisor.c:134](../../app/core/supervisor.c#L134), after step 2. If something checks in after `now` was sampled and a tick boundary has passed, then `last > now`. The unsigned subtraction `now - last` wraps to about 4.29 billion, which is greater than any window, so the supervisor sees a false "missed", trips permanently, and the watchdog resets the board.
+`now` is sampled once per pass, before step 2, and used later in the check loop. If something checks in after `now` was sampled and a tick boundary has passed, then `last > now`. The old check `(now - last) > window_ticks` wrapped to about 4.29 billion, which is greater than any window, so the supervisor saw a false "missed", tripped permanently, and the watchdog reset the board.
 
-- It needs a tick boundary between sampling `now` and the check loop, while another task or the tcpip callback checks in. The odds per pass are small, but the supervisor is the lowest-priority task and is preempted often, so over days of uptime it could happen.
+- It needs a tick boundary between sampling `now` and the check loop while another task or the tcpip callback checks in. The tick that wakes a task blocked in `vTaskDelay()` is exactly such a boundary, and the supervisor is the lowest-priority task, so it is preempted right there.
 - A related case: `sup_register("tcpip", ...)` in step 2 stamps `last` with a tick newer than `now` in the same pass.
-- Likely fix: compare as a signed difference, `(int32_t)(now - last) > (int32_t)window_ticks`, or re-read the tick just before the check loop. Add a host test with `last > now`.
 
-Status: **open, no code changed.**
+**Fix:** the check moved into [sup_window.h](../../app/core/sup_window.h) as `sup_window_missed(now, last, window)`. The elapsed time is still `now - last` modulo 2^32, so tick wraparound stays correct. A result in the upper half of the range (above `0x7FFFFFFF`) means `last` is ahead of `now`, and that entry counts as fresh. This holds while every window is below 2^31 ticks (about 24.8 days at 1 kHz). `supervisor.c` asserts at compile time that `TickType_t` is 32 bits.
+
+**Test:** [tests/test_supervisor.c](../../tests/test_supervisor.c), 24 checks: ordinary windows, `last` ahead of `now`, the tick wraparound, the half-range boundary, a whole preempted pass, and a sweep of every offset within two windows at seven base points. Built against the old check, 13 of the 24 fail; with the fix, all pass.
+
+Status: **fixed and host-tested; not reproduced on the board** (the race was found by reading the code).
 
 ---
 
@@ -197,7 +200,7 @@ Status: **open, no code changed.**
 |---|---|---|
 | `tcpip_try_callback()` | **lwIP** | declared in [lwip/tcpip.h:82](../../third_party/lwip/src/include/lwip/tcpip.h#L82), defined in [tcpip.c:350](../../third_party/lwip/src/api/tcpip.c#L350) |
 | The `tcpip` thread that runs callbacks | **lwIP** | same file; the case that runs them is at [tcpip.c:199](../../third_party/lwip/src/api/tcpip.c#L199) |
-| `tcpip_alive()` | **ours** | [supervisor.c:78](../../app/core/supervisor.c#L78); it only calls `sup_checkin(tcpip_id)` |
+| `tcpip_alive()` | **ours** | [supervisor.c:82](../../app/core/supervisor.c#L82); it only calls `sup_checkin(tcpip_id)` |
 
 lwIP is not modified for this. The supervisor uses a normal public lwIP API.
 

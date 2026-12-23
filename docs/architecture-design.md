@@ -124,7 +124,7 @@ stack: FreeRTOS + lwIP instead of Zephyr, I2C sensor instead of BLE node.
 - Main: 1 supervisor sees a missed window; 2 state machine enters FAULT, logs `task <name> missed`; 3 supervisor stops feeding;
   4 IWDG resets within 2 s; 5 boot logs "last reset by the watchdog".
 - Extensions: 1a the supervisor itself starves -> no feed -> same reset (supervisor runs at the lowest app priority on purpose).
-- Trace: R6; `app/core/supervisor.c`, `bsp/iwdg.c`, `tests/test_fsm.c`.
+- Trace: R6; `app/core/supervisor.c`, `app/core/sup_window.h`, `bsp/iwdg.c`, `tests/test_fsm.c`, `tests/test_supervisor.c`.
 
 **UC-5 Publish readings to a broker** (demo, `DEMO=mqtt`)
 - Supporting: MQTT broker over TCP. Trigger: publish interval (10 s).
