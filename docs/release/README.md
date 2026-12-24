@@ -1,5 +1,7 @@
 # Public release: keeping the repo private and releasing bits
 
+> **Update 2026-12-24:** the repository is public and stays public (decision D1 in [teaching/16](../teaching/16-content-and-ecosystem-plan.md)); all rights reserved. The allowlist export below still applies to the parts released for **reuse** under MIT. The "keep private" list now means "do not release for reuse".
+
 **Model:** this repository is the private master. Selected parts are copied out into separate public repositories, each with its own MIT licence ([LICENSE-MIT.txt](LICENSE-MIT.txt)). Nothing becomes public by accident, because nothing is public by default.
 
 ## 1. First, check what is public today

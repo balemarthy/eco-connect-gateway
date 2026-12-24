@@ -5,9 +5,9 @@ Eco-Connect IoT gateway firmware for the **NUCLEO-F411RE** (STM32F411RE, Cortex-
 queue, into an application task and out over Ethernet (ENC28J60 on SPI, lwIP) as JSON, and over
 a framed serial link (USART1). Readings are logged to a W25Q flash with FatFs.
 
-The repository is built one step at a time. Every commit on `main` is one step and carries its
-own write-up in `docs/steps/` (index: `docs/steps/README.md`). Check out a step, read its note,
-build it, then move on.
+The repository was built one step at a time: steps 00-18 are the first commits on `main`, each
+with its own write-up in `docs/steps/` (index: `docs/steps/README.md`). Check out a step, read its
+note, build it, then move on. Later commits add teaching notes, demos (such as signed OTA) and fixes.
 
 ## Stack
 
@@ -18,15 +18,18 @@ build it, then move on.
 | RTOS | FreeRTOS-Kernel V11.1.0, GCC/ARM_CM4F port, heap_4 |
 | Network | lwIP 2.2.0 (NO_SYS=0, netconn) over an ENC28J60 on SPI2 |
 | Storage | FatFs R0.16 on a W25Q SPI NOR flash |
-| Build | hand-written `Makefile`, arm-none-eabi-gcc 14.3 (STM32CubeIDE 2.2.0 toolchain) |
-| Host tests | any host gcc (`make test`), e.g. MSYS2 ucrt64 on Windows |
+| MQTT (demo) | coreMQTT v2.3.1+ (`DEMO=mqtt`) |
+| Crypto (demo) | Mbed TLS 4.1.2 LTS / TF-PSA-Crypto: SHA-256 + ECDSA P-256 verify only (`DEMO=ota OTA_VERIFY=signed`) |
+| Build | hand-written `Makefile`; arm-none-eabi-gcc 14.3 (STM32CubeIDE 2.2.0 toolchain), also built with Arm GNU 13.3 |
+| Host tests | any host C compiler (`make test`): gcc on Linux and MSYS2 ucrt64, Apple clang on macOS |
 
 ## Build
 
 ```
 .\build.ps1 clean all          # Windows: adds the CubeIDE toolchain to PATH for this call
 make clean all                 # toolchain already on PATH
-make test                      # host unit tests (JSON, serial protocol, registry, HTTP, FSM, OTA)
+make test                      # host unit tests: 10 suites under tests/ (JSON, serial protocol, registry,
+                               # HTTP, FSM, supervisor, OTA, OTA HTTP, IO layer, signed OTA)
 ```
 Options (always with `clean` when you change one): `DHCP=1`, `SENSOR=i2c`, `WATCHDOG=0`.
 Output: `build/eco-connect-gateway.elf/.hex/.bin/.map`. Flash with STM32CubeProgrammer or
@@ -42,9 +45,10 @@ firmware above. Demo output goes to `build/demo-<name>/`.
 | `tcp_echo` | echo server on TCP :7 (netconn) |
 | `mqtt` | publishes the reading JSON to `eco/<node>/temp` with coreMQTT (`third_party/coreMQTT`, MIT) |
 | `plusio` | small demo task of the IO layer API: request checks, character-queue console RX, shared-SPI JEDEC read, I2C register read, link statistics |
-| `ota` | image download with HTTP Range into a FatFs file (or `OTA_STORE=ram`), size + CRC32 check (`SET ota ...`, `POST /ota`) |
+| `ota` | image download with HTTP Range into a FatFs file (or `OTA_STORE=ram`), size + CRC32 check (`SET ota ...`, `POST /ota`); with `OTA_VERIFY=signed` the image must also carry a valid ECDSA P-256 signature (`tools/ota_sign.py`, `docs/demos/ota.md`) |
 
 Extra make variables: `OTA_STORE=ram` (OTA image in a 16 KB RAM buffer instead of the FatFs file),
+`OTA_VERIFY=signed` (signed images, +22.4 KB flash and +14.8 KB RAM; output in `build/demo-ota-signed/`),
 `EXTRA_DEFS="-DNAME=value"` (override any `#ifndef` setting of `app/config/app_config.h`).
 
 ## Interfaces
@@ -65,8 +69,9 @@ app/io/       IO layer: open/read/write/ioctl by path, board table, UART/SPI/I2C
 drivers/      device drivers on the IO layer (ENC28J60, W25Q)
 middleware/   glue between third-party stacks and our drivers (lwIP port, FatFs port)
 third_party/  vendored code, unmodified, with its licence files
-docs/         architecture, memory budget, one note per step in docs/steps/
+docs/         architecture, memory budget, steps, demos, teaching notes, content sources, plan
 tests/        host unit tests for the pure-C modules
+tools/        host tools (ota_sign.py: OTA signing keys and signed images)
 ```
 
 ## Pin map (NUCLEO-F411RE)
@@ -109,10 +114,14 @@ Not yet run on hardware.
 | **W25Q read / page program / sector erase** | **mentee task** | 15 |
 | FatFs on W25Q, reading log, `GET /log` (RAM tail works without media) | done (needs step 15 task for persistence) | 16 |
 | Gateway state machine, task supervisor, IWDG | done | 17 |
+| Supervisor `last > now` false-stall fix (`app/core/sup_window.h`) | done (host-tested, 24 checks) | - |
+| Signed OTA images, ECDSA P-256 with Mbed TLS 4.1.2 (`OTA_VERIFY=signed`) | done (host-tested, 103 checks; built; not run on the board) | - |
 | Memory budget, architecture doc | done | 18 |
 | **On-board bring-up evidence** (logic analyser, Wireshark, ping, demo) | **mentee task** | - |
 
-See `docs/memory-budget.md` (flash 19 %, RAM 69 % with the IO layer) and `docs/architecture.md`.
+Measured with arm-none-eabi-gcc 13.3 (2026-12-19): default build 99.6 KB flash, 90.2 KB RAM;
+`DEMO=ota OTA_VERIFY=signed` 130.4 KB flash, 108.8 KB RAM. The per-owner breakdown in
+`docs/memory-budget.md` dates from step 18 and is due for re-measuring. See also `docs/architecture.md`.
 
 ## Documents
 
@@ -124,9 +133,15 @@ See `docs/memory-budget.md` (flash 19 %, RAM 69 % with the IO layer) and `docs/a
 | [docs/memory-budget.md](docs/memory-budget.md) | flash and RAM by owner |
 | [docs/demos/README.md](docs/demos/README.md) | optional demos and their sizes |
 | [docs/steps/README.md](docs/steps/README.md) | step-by-step walkthrough of the history |
+| [docs/demos/ota.md](docs/demos/ota.md) | OTA demo, including signed images and their limits |
+| [docs/teaching/README.md](docs/teaching/README.md) | teaching notes: code walkthroughs, FreeRTOS and lwIP internals, low-level dossiers, plans |
+| [docs/content/README.md](docs/content/README.md) | raw material for articles: RFC map, series plan |
+| [docs/project-plan.md](docs/project-plan.md) | workstreams, open items, decisions |
+| [third_party/README.md](third_party/README.md) | vendored libraries, versions, licences |
 
 ## Licences
 
 Third-party code keeps its own licence; see `third_party/README.md`.
-This repository is private and all rights are reserved (see `LICENSE`). Parts that are released
-publicly carry their own MIT licence; the process is in `docs/release/README.md`.
+The repository is publicly readable, but all rights are reserved (see `LICENSE`): reading it
+grants no licence to use the code. Parts released for reuse carry their own MIT licence; the
+process is in `docs/release/README.md`.

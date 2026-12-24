@@ -68,7 +68,7 @@ These are ideas to test against what clients ask you for. They are not commitmen
 | Host tests | `tests/`: FSM, HTTP, IO, JSON, OTA, OTA HTTP, registry, serial protocol (per the teaching README: 73, 51 and 394 checks in three of the suites) |
 | Docs | architecture, IO layer, memory budget, steps 00-18, demo notes, teaching notes 01-15, content (RFC map) |
 | Git | 38 commits on `main` at the last check; `docs/teaching/` was pushed to GitHub in this session |
-| CI | **none** (`.github/` does not exist) |
+| CI | workflow written 2026-12-24 (host tests + 8 ARM build variants), **not yet on GitHub**: the push token lacks the `workflow` scope |
 | License | root [LICENSE](../LICENSE): all rights reserved (private repo); released bits carry MIT ([release/](release/README.md)). **Confirm the name in the copyright line.** |
 
 ### 3.1 Known open items (each found by reading the code)
@@ -96,7 +96,7 @@ Effort is relative: **S** = a session or two, **M** = several sessions, **L** = 
 | Licence: root `LICENSE` (all rights reserved) plus an MIT template for released bits | **done 2026-12-19**; confirm the copyright name | S |
 | Public release manifest and export script (allowlist, fresh history, checks) per [release/README.md](release/README.md) | first bit released from a clean export | S to M |
 | Check whether the GitHub repo was ever public and set it private | visibility confirmed; anything that was public is treated as public | S |
-| CI on GitHub Actions: `make test` on every push, ARM build for `DEMO=none` | green badge in the README | S to M |
+| CI on GitHub Actions: `make test` on every push, ARM build per variant | **workflow written 2026-12-24, not pushed** (token needs `workflow` scope); badge once green | S to M |
 | README as a pitch page: what it is, the architecture picture, the numbers (flash, RAM, test counts), links to evidence | a stranger understands the project in two minutes | S |
 | Fix the supervisor race with a host test (open item 2) | **done 2026-12-23** (13 of 24 checks fail on the old code, all pass after) | S |
 | Evidence ledger: one page listing each claim, the artefact that proves it, and its status (host-tested, built, on hardware) | every README claim has a row | S |
@@ -190,7 +190,7 @@ Detailed research: [research/802-15-feasibility.md](research/802-15-feasibility.
 | # | Decision | Options | My lean |
 |---|---|---|---|
 | 5.1 | Repo licence | **decided:** simple licence. Root = all rights reserved (private); released bits = MIT, added at release time | done |
-| 5.2 | Public or private repo | **decided:** the master repo is private; only selected bits are released publicly | done. Current GitHub visibility **not checked** (see the check in release/README.md). |
+| 5.2 | Public or private repo | **changed 2026-12-24:** the repo is public (checked: GitHub answers 200 without login) and stays public; all rights reserved; reuse bits still get MIT | done; see [teaching/16](teaching/16-content-and-ecosystem-plan.md) D1 |
 | 5.3 | Next build task | SNTP, or signed OTA stage 1A, or WS1 hygiene | WS1 (CI and licence) first because it is cheap and makes everything else visible, then SNTP |
 | 5.4 | 802.15 | content only, ZEP experiment, or hardware | content only until WS1 to WS3 are done. **Accepted:** 6LoWPAN needs IPv6 in lwIP, and that cost must be measured first. |
 | 5.5 | Which track first | IoT, Automotive, Industrial | IoT, because most of its pieces already exist |
@@ -230,5 +230,6 @@ Detailed research: [research/802-15-feasibility.md](research/802-15-feasibility.
 - FTP is an article topic only; SNTP and TFTP are the first protocols to add.
 - mbedTLS follows the reordered path in 4.2.
 - 802.15 is researched and parked as a stretch track (4.6); 6LoWPAN needs IPv6, accepted.
-- The master repo stays private; only selected bits are released, each under MIT, through an allowlist export ([release/README.md](release/README.md)).
+- ~~The master repo stays private~~ (changed 2026-12-24): the repo is public, all rights reserved; bits for reuse are still released under MIT through an allowlist export ([release/README.md](release/README.md)).
+- Content, products, channels and the FreeRTOS ecosystem series are logged in [teaching/16-content-and-ecosystem-plan.md](teaching/16-content-and-ecosystem-plan.md) (2026-12-24).
 - Licence: root all rights reserved; released bits MIT (2026-12-19).
