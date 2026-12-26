@@ -82,6 +82,8 @@ These are ideas to test against what clients ask you for. They are not commitmen
 | 5 | TCP initial sequence numbers are predictable (no `LWIP_HOOK_TCP_ISN`), and IP reassembly is off (a deliberate break of an RFC 1122 MUST). | [rfc-map.md](content/rfc-map.md) | low as a defect, high as article material |
 | 6 | Hardware evidence for the IO layer is open: "compiled and host-tested only". | [architecture-design.md, section 6](architecture-design.md) | medium for credibility |
 | 7 | Files from another tool, committed 2026-12-23 with status banners: `app/mbedtls/mbedtls_config.h` (unused), note 15 (superseded), note 14 (not yet reviewed). | `docs/teaching/` | low |
+| 8 | **Slow HTTP client resets the board** (found 2026-12-26 by reading the code): the HTTP task checks in only after `accept`, and each `netconn_recv` gets a fresh 3 s timeout, so a client sending one byte every ~2.5 s keeps `serve()` busy past the 8 s supervisor window; the supervisor stops feeding the IWDG. Fix proposed (total 5 s deadline + check-in), not applied, not reproduced on the board. | [21-bug-slow-http-client-resets-the-board.md](teaching/21-bug-slow-http-client-resets-the-board.md), [patch](teaching/patches/21-http-deadline-and-netconn-write.diff) | high (anyone on the LAN can reboot the gateway) |
+| 9 | **`netconn_write()` after `netconn_set_sendtimeout()` returns `ERR_VAL` and sends nothing** (lwIP 2.2.0 `api_lib.c`; shown on the host 2026-12-26): every echo in `DEMO=tcp_echo` and every OTA download request in `ota_http.c` fail. Fix in the same patch, not applied, not reproduced on the board. | [tcp_echo.c](../app/demos/tcp_echo.c), [ota_http.c](../app/ota/ota_http.c), note 21 section 9 | high for the OTA demo and the echo demo |
 
 ---
 

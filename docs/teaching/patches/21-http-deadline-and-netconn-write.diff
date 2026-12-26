@@ -1,0 +1,129 @@
+--- a/app/http/http_server.c
++++ b/app/http/http_server.c
+@@ -26,6 +26,11 @@
+ #define HTTP_PRIORITY           (tskIDLE_PRIORITY + 2U)
+ #define HTTP_RESPONSE_BODY_MAX  1536U
+ #define HTTP_HEADER_MAX         256U
++/* Fix A: budget for the whole request, well inside the 8 s supervisor window. */
++#define HTTP_REQUEST_DEADLINE_MS 5000U
++/* Fix B: with a send timeout set, lwIP writes never block and netconn_close() gives up
++   after this long instead of LWIP_TCP_CLOSE_TIMEOUT_MS_DEFAULT (20 s). */
++#define HTTP_SEND_TIMEOUT_MS     2000
+ 
+ static StaticTask_t task_tcb;
+ static StackType_t  task_stack[HTTP_STACK_WORDS];
+@@ -41,8 +46,17 @@
+     size_t len = 0U;
+     http_parse_t pr = HTTP_PARSE_INCOMPLETE;
+ 
++    const TickType_t start  = xTaskGetTickCount();
++    const TickType_t budget = pdMS_TO_TICKS(HTTP_REQUEST_DEADLINE_MS);
++
+     *got_any = false;
+     while (pr == HTTP_PARSE_INCOMPLETE) {
++        TickType_t used = xTaskGetTickCount() - start;
++        if (used >= budget) {
++            return HTTP_PARSE_INCOMPLETE;            /* too slow overall: 408 */
++        }
++        /* wait at most for what is left; never 0, which means "wait forever" in lwIP */
++        netconn_set_recvtimeout(c, (int)((budget - used) * portTICK_PERIOD_MS));
+         struct netbuf *nb = NULL;
+         if (netconn_recv(c, &nb) != ERR_OK) {
+             return HTTP_PARSE_INCOMPLETE;            /* timeout or closed */
+@@ -67,14 +81,27 @@
+     return pr;
+ }
+ 
++/* Fix B: header and body in one call, never blocking. netconn_write() cannot be used
++   once a send timeout is set: it then returns ERR_VAL without sending anything
++   (lwIP api_lib.c, netconn_write_vectors_partly). The largest response (256 + 1536 B)
++   is smaller than the send buffer (2 x TCP_MSS), so normally it all goes in one call. */
++static bool send_response(struct netconn *c, const char *hdr, size_t hlen, const char *body, size_t blen)
++{
++    struct netvector v[2] = { { hdr, hlen }, { body, blen } };
++    size_t written = 0U;
++    err_t e = netconn_write_vectors_partly(c, v, (blen > 0U) ? 2U : 1U, NETCONN_COPY, &written);
++    return e == ERR_OK && written == hlen + blen;
++}
++
+ static void serve(struct netconn *c)
+ {
+     http_request_t  req;
+     http_response_t resp = { .body = body_buf, .body_size = sizeof body_buf };
+     bool got_any;
+ 
+-    netconn_set_recvtimeout(c, HTTP_RECV_TIMEOUT_MS);
++    netconn_set_sendtimeout(c, HTTP_SEND_TIMEOUT_MS);
+     http_parse_t pr = read_request(c, &req, &got_any);
++    sup_checkin(sup_id);                             /* Fix A: the read is over, the task is alive */
+ 
+     switch (pr) {
+     case HTTP_PARSE_OK:
+@@ -95,8 +122,8 @@
+     }
+ 
+     size_t hlen = http_response_header(&resp, hdr_buf, sizeof hdr_buf);
+-    if (hlen > 0U && netconn_write(c, hdr_buf, hlen, NETCONN_COPY) == ERR_OK && resp.body_len > 0U) {
+-        (void)netconn_write(c, resp.body, resp.body_len, NETCONN_COPY);
++    if (hlen > 0U && !send_response(c, hdr_buf, hlen, resp.body, resp.body_len)) {
++        LOG_W("response not sent completely");
+     }
+     if (pr == HTTP_PARSE_OK) {
+         if (resp.status == 200 && req.method == HTTP_GET) {
+--- a/app/demos/tcp_echo.c
++++ b/app/demos/tcp_echo.c
+@@ -36,6 +36,30 @@
+ static uint32_t clients;
+ static uint32_t bytes_echoed;
+ 
++/* Writes all of buf, or gives up after ECHO_SEND_MS. With a send timeout set,
++   netconn_write() returns ERR_VAL without sending, and netconn_write_partly()
++   never blocks: it takes what fits in the send buffer now. */
++static bool echo_back(struct netconn *c, const uint8_t *p, size_t len)
++{
++    const TickType_t t0 = xTaskGetTickCount();
++    while (len > 0U) {
++        size_t w = 0U;
++        err_t e = netconn_write_partly(c, p, len, NETCONN_COPY, &w);
++        if (e != ERR_OK && e != ERR_WOULDBLOCK) {
++            return false;
++        }
++        p += w;
++        len -= w;
++        if (len > 0U) {
++            if ((xTaskGetTickCount() - t0) >= pdMS_TO_TICKS(ECHO_SEND_MS)) {
++                return false;                        /* the peer stopped reading */
++            }
++            vTaskDelay(pdMS_TO_TICKS(10U));          /* let lwIP send and get ACKs */
++        }
++    }
++    return true;
++}
++
+ /* Echoes until the peer closes, goes quiet, sends too much, or stops reading. */
+ static void serve(struct netconn *c)
+ {
+@@ -66,7 +90,7 @@
+             void *data;
+             u16_t len;
+             netbuf_data(nb, &data, &len);
+-            if (netconn_write(c, data, len, NETCONN_COPY) != ERR_OK) {
++            if (!echo_back(c, data, len)) {
+                 ok = false;
+                 break;
+             }
+--- a/app/ota/ota_http.c
++++ b/app/ota/ota_http.c
+@@ -35,7 +35,11 @@
+                                  uint8_t *body, size_t cap, size_t *body_len, ota_http_head_t *head)
+ {
+     size_t rn = ota_http_range_request(req_buf, sizeof req_buf, u, first, last);
+-    if (rn == 0U || netconn_write(c, req_buf, rn, NETCONN_COPY) != ERR_OK) {
++    size_t written = 0U;
++    /* not netconn_write(): with the send timeout set in ota_http_get_range() it returns
++       ERR_VAL without sending. The request is far smaller than the send buffer. */
++    if (rn == 0U || netconn_write_partly(c, req_buf, rn, NETCONN_COPY, &written) != ERR_OK ||
++        written != rn) {
+         return OTA_GET_IO;
+     }
+ 
