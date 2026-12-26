@@ -5,12 +5,12 @@
 | Owner | Vamsi |
 | Logged | 2026-12-26 |
 | Use | read tonight, teach the next session from it |
-| Notes behind it | [18 BSP](18-bsp-from-first-principles.md), [19 HTTP + JSON + registry](19-http-json-and-the-registry.md), [20 serial protocol](20-serial-protocol-the-second-door.md), [21 the slow-client bug](21-bug-slow-http-client-resets-the-board.md), [22 F767 port plan](22-porting-to-nucleo-f767zi.md), [23 SQLite decision](23-sqlite-should-we.md) |
+| Notes behind it | [18 BSP](18-bsp-from-first-principles.md), [19 HTTP + JSON + registry](19-http-json-and-the-registry.md), [20 serial protocol](20-serial-protocol-the-second-door.md), [21 the slow-client bug](21-bug-slow-http-client-resets-the-board.md), [22 F767 port plan](22-porting-to-nucleo-f767zi.md), [23 SQLite decision](23-sqlite-should-we.md), [24 the fix in plain words + reading order](24-the-fix-in-plain-words-and-reading-order.md) |
 | Verified at | commit `c519987`; host tests 1053 checks, all pass (2026-12-26) |
 
 ---
 
-## 1. Your preparation (about 3 hours, in this order)
+## 1. Your preparation (about 3.5 hours, in this order)
 
 | # | Read | Time | Goal |
 |---|---|---|---|
@@ -20,6 +20,9 @@
 | 4 | Note 20 | 15 min | compute one checksum by hand |
 | 5 | Note 21, sections 1-8 | 30 min | tell the shop story in two minutes |
 | 6 | Notes 22, 23 | 15 min | answer "F767?" and "SQLite?" in one sentence each |
+| 7 | Note 24, Part 2 (on branch `fix/http-deadline-netconn-write`) | 30 min | explain each change of the fix in one sentence |
+
+"Note NN" is the file `docs/teaching/NN-<name>.md`. Note 24, Part 1, lists every note in order with the exact code files to open next to it.
 
 Self-check before the session. If you can answer these without looking, you are ready:
 1. What are the first two words of flash, and who reads them?

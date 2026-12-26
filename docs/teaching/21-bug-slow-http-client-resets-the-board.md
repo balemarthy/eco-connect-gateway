@@ -8,8 +8,9 @@
 | Reader | someone who knows what a task is and what the watchdog does (notes 12 and 18), nothing more |
 | Found | 2026-12-26: bug 1 by reading the code while preparing the mentee session; bug 2 the same day, while writing the fix for bug 1 |
 | Evidence | bug 1: code reading plus timing arithmetic, **not reproduced on the board**. Bug 2: shown on the host by running lwIP's own `api_lib.c` (verification log); **not reproduced on the board** |
-| Fix | proposed, **not applied**: [patches/21-http-deadline-and-netconn-write.diff](patches/21-http-deadline-and-netconn-write.diff) (applies cleanly at `c519987`, compile-checked, not run) |
-| Story rule | both bugs are real findings in this repo. The order of events in section 9 is what happened. |
+| Fix | **applied on branch `fix/http-deadline-netconn-write`** (commit `fc140d0`, not merged). Built for 6 variants with `arm-none-eabi-gcc` 13.3.1, no warnings in our code; host tests pass; **not run on a board**. Patch: [patches/21-http-deadline-and-netconn-write.diff](patches/21-http-deadline-and-netconn-write.diff) (applies at `d27efd4`). Plain-words explanation of every change: [note 24](24-the-fix-in-plain-words-and-reading-order.md) |
+| Line numbers | sections 3-7 and 9.3 point at the code **before** the fix (branch `feat/mbedtls-signed-ota`) |
+| Story rule | both bugs are real findings in this repo. The order of events in sections 9.1 and 9.5 is what happened. |
 
 ---
 
@@ -136,12 +137,12 @@ Every unit is correct on its own. The bug lives in the timing *between* units, i
 
 ## 8. The fix
 
-The full patch: [patches/21-http-deadline-and-netconn-write.diff](patches/21-http-deadline-and-netconn-write.diff). It is not applied to the code. Apply it in a branch with `git apply docs/teaching/patches/21-http-deadline-and-netconn-write.diff` when you are ready to test it on the board.
+The fix is applied on the branch `fix/http-deadline-netconn-write` (commit `fc140d0`). `git diff feat/mbedtls-signed-ota fix/http-deadline-netconn-write -- app/` shows it, and the same change is kept as a patch file: [patches/21-http-deadline-and-netconn-write.diff](patches/21-http-deadline-and-netconn-write.diff). Note 24 explains each change in plain words. The code below is the final version.
 
 ### Fix A: a total deadline, and a check-in after the read (this alone fixes bug 1)
 
 ```c
-#define HTTP_REQUEST_DEADLINE_MS 5000U      /* whole request; well inside the 8 s window */
+#define HTTP_REQUEST_DEADLINE_MS 5000U      /* in http_server.h: whole request; well inside the 8 s window */
 
 static http_parse_t read_request(struct netconn *c, http_request_t *req, bool *got_any)
 {
@@ -173,7 +174,7 @@ Three details, each worth a minute in class:
 
 The slow client now gets `408 Request Timeout` after about 5 s, the console shows `[W][http] rejected request: 408` ([http_server.c:107](../../app/http/http_server.c#L107)), and the board stays up.
 
-`HTTP_RECV_TIMEOUT_MS` in [http_server.h:10](../../app/http/http_server.h#L10) is no longer used after this change. Remove it or keep it as documentation; decide when applying.
+`HTTP_RECV_TIMEOUT_MS` in [http_server.h:10](../../app/http/http_server.h#L10) was used only by the old per-receive timeout. The fix removes it and puts `HTTP_REQUEST_DEADLINE_MS` in the header in its place.
 
 ### Fix B: make the write and the close bounded too (hardening)
 
@@ -182,10 +183,10 @@ After the read, `serve()` writes the answer and the loop closes the connection. 
 - `netconn_write()` without a send timeout blocks until lwIP has taken all the bytes. Normally that is immediate (the largest answer, 256 + 1536 bytes, is smaller than the 2920-byte send buffer, [lwipopts.h:70](../../middleware/lwip_port/lwipopts.h#L70)), but under memory pressure it can wait.
 - `netconn_close()` can wait up to 20 s when lwIP is short of memory to send the FIN: `LWIP_TCP_CLOSE_TIMEOUT_MS_DEFAULT` is 20000 (`third_party/lwip/src/include/lwip/opt.h`, line 2100), used in `api_msg.c` lines 1032-1044. **If a send timeout is set, lwIP uses that instead** (line 1035).
 
-So Fix B sets a 2 s send timeout and sends the header and body in **one** call that reports how many bytes it took:
+So Fix B sets a 1 s send timeout and sends the header and body in **one** call that reports how many bytes it took. (The first draft used 2 s; section 9.5 explains why it became 1 s.)
 
 ```c
-#define HTTP_SEND_TIMEOUT_MS 2000
+#define HTTP_SEND_TIMEOUT_MS 1000
 
 static bool send_response(struct netconn *c, const char *hdr, size_t hlen, const char *body, size_t blen)
 {
@@ -200,12 +201,12 @@ Why not just keep `netconn_write()` and add the send timeout? That is exactly th
 
 ### Worst-case silence with both fixes
 
-| Stretch between two check-ins | Longest |
-|---|---|
-| `accept` returns → the read is over (Fix A) | 5 s |
-| read over → write (does not block with a send timeout) → close (at most 2 s) → `accept` returns (at most 1 s) | about 3 s |
+| Stretch between two check-ins | Normally | Longest |
+|---|---|---|
+| `accept` returns → the read is over (Fix A) | as long as the client takes | 5 s |
+| read over → write → close → `accept` returns | under 1 s | write about 2 s (only if lwIP is short of memory) + close about 2 s (only if there is no memory for the FIN) + `accept` 1 s = about 5 s |
 
-The longest silence is about 5 s, inside the 8 s window. Before the fix it had no limit.
+A write or close with a 1 s send timeout can last up to about 2 s, because lwIP checks the time only at an ACK or at its 1 s TCP poll (section 9.5). The longest silence is about 5 s, inside the 8 s window. Before the fix, the first stretch had no limit.
 
 ---
 
@@ -258,11 +259,27 @@ Why no test caught it: the OTA host tests cover `ota_http_msg.c` (building and p
 
 ### 9.4 What the patch does about it
 
-- **Echo demo:** a small `echo_back()` that calls `netconn_write_partly()` and retries until all bytes are taken or `ECHO_SEND_MS` passes.
+- **Echo demo:** `echo_back()` writes a whole received buffer back within one `ECHO_SEND_MS` (2 s) budget. Before each `netconn_write_partly()` it sets the send timeout to what is left of the budget (never 0), and it checks that all bytes were taken.
 - **OTA client:** `netconn_write_partly()` with a check that the whole request was taken.
 - **HTTP server:** `send_response()` from Fix B.
 
-One more detail from the same reading (`api_msg.c`, `lwip_netconn_do_writemore`, about lines 1667-1697): with a send timeout set, lwIP treats the write as **non-blocking**. It takes what fits in the send buffer right now and returns at once with the count (or `ERR_WOULDBLOCK` if nothing fit). So in this lwIP version a "send timeout" on a netconn does not mean "wait up to N ms". It means "never block". The MQTT transport's comment already reflects this: `ERR_WOULDBLOCK` → "try again later" ([mqtt_transport_lwip.c:102](../../app/mqtt/mqtt_transport_lwip.c#L102)).
+### 9.5 A correction to this note (found while building the fix)
+
+The first version of this section said that with a send timeout lwIP treats the write as non-blocking: it "takes what fits in the send buffer right now and returns at once", so a send timeout "means never block". **That was wrong.** The first `echo_back()` and the patch comments were written on that wrong model.
+
+While building the fix and writing note 24, `lwip_netconn_do_writemore()` in `api_msg.c` was read again line by line:
+
+- `api_lib.c` line 1011 treats a send timeout as "don't block", but only to decide whether to refuse with `ERR_VAL` (and for one assertion, line 1071). That is the bug 2 finding, and it stands.
+- `api_msg.c` line 1664 decides again, from the API flags only. A send timeout is not an API flag, so **the write waits** for room in the send buffer.
+- Every time lwIP tries the write again (after an ACK, `sent_tcp`, line 410, or at the TCP poll, `poll_tcp`, line 368), it checks whether the send timeout has passed (lines 1667-1676). If it has, it returns what it wrote so far (`ERR_OK` with fewer bytes) or `ERR_WOULDBLOCK` if nothing was written.
+- The poll runs every `NETCONN_TCP_POLL_INTERVAL` (2, line 60) × `TCP_SLOW_INTERVAL` (500 ms) = 1 s.
+
+So a send timeout of N ms means **"wait for room, but give up after N ms, or up to 1 s later"**. Three things changed as a result:
+1. `echo_back()` was rewritten with one budget per received buffer (above).
+2. `HTTP_SEND_TIMEOUT_MS` went from 2000 to 1000. With 2000, the worst case after the check-in would have been write 3 s + close 3 s + `accept` 1 s = 7 s, too close to the 8 s window.
+3. The code comments now describe the real behaviour.
+
+The MQTT transport was right under the real model too: there, `ERR_WOULDBLOCK` means "the send timeout passed and nothing was sent, try again later" ([mqtt_transport_lwip.c:102](../../app/mqtt/mqtt_transport_lwip.c#L102)).
 
 ---
 
@@ -275,6 +292,7 @@ One more detail from the same reading (`api_msg.c`, `lwip_netconn_do_writemore`,
 5. **Compiling proves syntax, not behaviour.** The first draft of the fix compiled cleanly and would have broken every response.
 6. **Read the library you call.** One option (`send_timeout`) silently changes what another call (`netconn_write`) does.
 7. **Same pattern, same bug.** When you find a mistake, `grep` for the pattern. Here it found two more places.
+8. **A library can decide the same thing twice.** lwIP decides "block or not" once in `api_lib.c` and again in `api_msg.c`, and the two answers differ. The first reading found the first place and stopped (section 9.5).
 
 ---
 
@@ -311,8 +329,8 @@ Write down what actually happens, even if it differs from this table. That recor
 | Supervisor trip and stop-feeding logic, 250 ms period, 2000 ms watchdog | read [supervisor.c](../../app/core/supervisor.c), [supervisor.h](../../app/core/supervisor.h), [sup_window.h](../../app/core/sup_window.h) |
 | Timeout 0 = wait forever | `third_party/lwip/contrib/ports/freertos/sys_arch.c`, lines 396-398 |
 | `netconn_write` + send timeout = `ERR_VAL` | read `api_lib.c` and `api.h`; then ran `api_lib.c` (unchanged) on the host with stubbed tcpip-thread functions: results in 9.2 |
-| Write with a send timeout does not block | read `api_msg.c` around lines 1667-1780 (`lwip_netconn_do_writemore`) |
-| Close waits up to 20 s, or the send timeout if set | `opt.h` line 2100; `api_msg.c` lines 1032-1044 |
-| The patch | `git apply --check` passes at `c519987`; the three patched files and the originals pass `clang --target=thumbv7em-none-eabihf -fsyntax-only -Wall -Wextra` with the firmware's include paths and defines. **Not** built with `arm-none-eabi-gcc` (the scratch toolchain had lost its C library headers) and **not** run |
+| A write with a send timeout waits, at most the timeout + up to 1 s | read `api_msg.c` lines 1664-1790 (`lwip_netconn_do_writemore`), 360-368 and 401-410 (`poll_tcp`, `sent_tcp`), line 60 (poll interval). **Corrected** 2026-12-26: the first reading said "never blocks" (section 9.5). From reading, not measured |
+| Close waits only when there is no memory for the FIN: up to 20 s, or the send timeout if set | `opt.h` line 2100; `api_msg.c` lines 1027-1056; `LWIP_SO_LINGER` is 0 (`opt.h` line 2086) |
+| The fix | applied on `fix/http-deadline-netconn-write` (`fc140d0`). Clean builds with Arm GNU Toolchain 13.3.Rel1 of `DEMO=none`, `tcp_echo`, `mqtt`, `ota`, `ota OTA_VERIFY=signed`, `ota OTA_STORE=ram`: all succeed, 6 warnings each, all in vendored ST HAL, the same as before the fix. Flash +88 to +160 bytes, RAM unchanged (note 24, section 7). `objdump` shows `NULL` as the 5th argument before and `&w` after. `make test`: 1053 checks pass. **Not run on a board** |
 | `tools/http_trickle.py` | run against two local mock servers: one with only a per-receive timeout (answered only after all 37 bytes) and one with a total deadline (answered 408 at the deadline) |
 | Console lines in section 4 | assembled from the log formats in the code, not captured |
