@@ -6,8 +6,10 @@
 #ifndef HTTP_SERVER_H
 #define HTTP_SERVER_H
 
-#define HTTP_PORT              80U
-#define HTTP_RECV_TIMEOUT_MS   3000
+#define HTTP_PORT                80U
+/* The whole request (all its bytes) must arrive within this time, or the answer is 408.
+   Well inside the task's 8 s supervisor window (http_server.c). */
+#define HTTP_REQUEST_DEADLINE_MS 5000U
 
 void http_server_start(void);
 

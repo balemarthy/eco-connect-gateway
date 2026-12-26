@@ -35,7 +35,11 @@ static ota_get_status_t exchange(struct netconn *c, const ota_url_t *u, uint32_t
                                  uint8_t *body, size_t cap, size_t *body_len, ota_http_head_t *head)
 {
     size_t rn = ota_http_range_request(req_buf, sizeof req_buf, u, first, last);
-    if (rn == 0U || netconn_write(c, req_buf, rn, NETCONN_COPY) != ERR_OK) {
+    size_t written = 0U;
+    /* not netconn_write(): with the send timeout set in ota_http_get_range() it returns
+       ERR_VAL without sending. The request is far smaller than the send buffer. */
+    if (rn == 0U || netconn_write_partly(c, req_buf, rn, NETCONN_COPY, &written) != ERR_OK ||
+        written != rn) {
         return OTA_GET_IO;
     }
 

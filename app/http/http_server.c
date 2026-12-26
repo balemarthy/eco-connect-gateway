@@ -26,6 +26,11 @@
 #define HTTP_PRIORITY           (tskIDLE_PRIORITY + 2U)
 #define HTTP_RESPONSE_BODY_MAX  1536U
 #define HTTP_HEADER_MAX         256U
+/* Fix B: with a send timeout set, a write waits for room in the send buffer at most this
+   long, and netconn_close() gives up after this long instead of 20 s
+   (LWIP_TCP_CLOSE_TIMEOUT_MS_DEFAULT). lwIP checks the time when an ACK arrives or at its
+   TCP poll, every 1 s, so each can take up to this + 1 s. Must not be 0 (0 = no timeout). */
+#define HTTP_SEND_TIMEOUT_MS     1000
 
 static StaticTask_t task_tcb;
 static StackType_t  task_stack[HTTP_STACK_WORDS];
@@ -41,8 +46,17 @@ static http_parse_t read_request(struct netconn *c, http_request_t *req, bool *g
     size_t len = 0U;
     http_parse_t pr = HTTP_PARSE_INCOMPLETE;
 
+    const TickType_t start  = xTaskGetTickCount();
+    const TickType_t budget = pdMS_TO_TICKS(HTTP_REQUEST_DEADLINE_MS);
+
     *got_any = false;
     while (pr == HTTP_PARSE_INCOMPLETE) {
+        TickType_t used = xTaskGetTickCount() - start;
+        if (used >= budget) {
+            return HTTP_PARSE_INCOMPLETE;            /* too slow overall: 408 */
+        }
+        /* wait at most for what is left; never 0, which means "wait forever" in lwIP */
+        netconn_set_recvtimeout(c, (int)((budget - used) * portTICK_PERIOD_MS));
         struct netbuf *nb = NULL;
         if (netconn_recv(c, &nb) != ERR_OK) {
             return HTTP_PARSE_INCOMPLETE;            /* timeout or closed */
@@ -67,14 +81,29 @@ static http_parse_t read_request(struct netconn *c, http_request_t *req, bool *g
     return pr;
 }
 
+/* Fix B: header and body in one call that reports how many bytes lwIP took.
+   netconn_write() cannot be used once a send timeout is set: it then returns ERR_VAL
+   without sending anything (lwIP api_lib.c, netconn_write_vectors_partly). The largest
+   response (256 + 1536 B) fits the empty send buffer (2 x TCP_MSS = 2920 B), so normally
+   this returns at once; it waits (at most HTTP_SEND_TIMEOUT_MS) only if lwIP is short
+   of memory. */
+static bool send_response(struct netconn *c, const char *hdr, size_t hlen, const char *body, size_t blen)
+{
+    struct netvector v[2] = { { hdr, hlen }, { body, blen } };
+    size_t written = 0U;
+    err_t e = netconn_write_vectors_partly(c, v, (blen > 0U) ? 2U : 1U, NETCONN_COPY, &written);
+    return e == ERR_OK && written == hlen + blen;
+}
+
 static void serve(struct netconn *c)
 {
     http_request_t  req;
     http_response_t resp = { .body = body_buf, .body_size = sizeof body_buf };
     bool got_any;
 
-    netconn_set_recvtimeout(c, HTTP_RECV_TIMEOUT_MS);
+    netconn_set_sendtimeout(c, HTTP_SEND_TIMEOUT_MS);
     http_parse_t pr = read_request(c, &req, &got_any);
+    sup_checkin(sup_id);                             /* Fix A: the read is over, the task is alive */
 
     switch (pr) {
     case HTTP_PARSE_OK:
@@ -95,8 +124,8 @@ static void serve(struct netconn *c)
     }
 
     size_t hlen = http_response_header(&resp, hdr_buf, sizeof hdr_buf);
-    if (hlen > 0U && netconn_write(c, hdr_buf, hlen, NETCONN_COPY) == ERR_OK && resp.body_len > 0U) {
-        (void)netconn_write(c, resp.body, resp.body_len, NETCONN_COPY);
+    if (hlen > 0U && !send_response(c, hdr_buf, hlen, resp.body, resp.body_len)) {
+        LOG_W("response not sent completely");
     }
     if (pr == HTTP_PARSE_OK) {
         if (resp.status == 200 && req.method == HTTP_GET) {
