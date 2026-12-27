@@ -1,0 +1,37 @@
+# Session History (read this first)
+
+A short log of each working session, oldest first (new entries go at the end). A new session reads this file and the note it points to instead of re-reading the code. One entry per session: date, branch, commits, what changed, what is open.
+
+---
+
+## 2026-12-26
+
+- **Branches:** `feat/mbedtls-signed-ota` (main work, not merged to `main`); `fix/http-deadline-netconn-write` (from `d27efd4`, pushed, not merged).
+- **Commits:**
+  - `d27efd4`: notes 17-23 (session guide, BSP, HTTP/JSON/registry, serial protocol, slow-client bug, F767 port, SQLite), `tools/proto_frame.py`, `tools/http_trickle.py`.
+  - `fc140d0` (fix branch): HTTP 5 s request deadline, check-in after the read, 1 s send timeout, `send_response()`; echo `echo_back()` and OTA request use `netconn_write_partly` with a byte-count check.
+  - `3b4f25e` (fix branch): note 24 (the fix in plain words, reading order); note 21 status and section 9.5 correction.
+- **Facts established (do not re-derive):**
+  - lwIP 2.2.0: with a send timeout set, `netconn_write()` returns `ERR_VAL` and sends nothing (`api_lib.c` 1008-1018).
+  - A write with a send timeout **waits**, at most the timeout + up to 1 s (TCP poll), not "never blocks" (`api_msg.c` 1664-1676).
+  - A receive timeout of 0 = wait forever (`sys_arch.c` 396-398).
+  - Build: Arm GNU Toolchain 13.3.Rel1 (scratch download, not installed). Six variants build; 6 warnings, all in vendored ST HAL. Host tests: 10 suites, 1053 checks.
+- **Open:** run the board tests in note 21 section 12; merge decisions; LICENSE copyright name; CI parked.
+- **Reading order:** note 24, Part 1.
+
+## 2026-12-27
+
+- **Branch:** `docs/bsp-made-simple` (started by Vamsi; `docs/teaching/handouts/` untracked, his work).
+- Decision: keep this history log, so new sessions start from here instead of re-reading code.
+- Question: one SQLite application, with only the third-party code it needs, to save space?
+- Measured (scratch, not committed): SQLite 3.55.0 for Cortex-M4 `-Os`: 424 KB code full, 348 KB with amalgamation-safe `SQLITE_OMIT_*` (grammar omits need canonical sources). Added to note 23.
+- Measured: `DEMO=none` flash ~100 KB by component: lwIP 36.7 KB code (+ ~8.7 KB strings before merge), app 20 KB, FreeRTOS 9.5 KB, FatFs 6.6 KB, ST HAL 5.7 KB, bsp/drivers 4.5 KB, libc 3.8 KB; RAM: lwIP 30.7 KB, app 37.5 KB (stacks, buffers), FreeRTOS 18.8 KB (16 KB heap_4).
+- Map caveat: `.rodata.str*` are listed before merging (25.3 KB listed, 12.6 KB stored).
+- Proposed: build profiles (`NET=0/1`, `FATFS=0/1`, `SQLITE=0/1`); an SQLite profile without lwIP.
+- Done: `make NET=0`, commit `25e3d97` on `feat/net-profile` (from `3b4f25e`, pushed, not merged). Leaves out lwIP, `app/net`, `app/http`, `middleware/lwip_port`, the ENC28J60 driver and the EXTI4 handler; their headers leave the include path too, so a stray include fails the build. Files: `Makefile`, `app/main.c`, `app/core/supervisor.c`, `app/registry/commands.c` (+ `.h` comment), `bsp/stm32f4xx_it.c`. Default `APP_NET 1` when the define is missing. `DEMO=tcp_echo|mqtt|ota` with `NET=0` stops with an error.
+  - Measured (linker): `DEMO=none` flash 99672 -> 44728 B (-54.9 KB), RAM 90216 -> 52400 B (-37.8 KB). `DEMO=plusio NET=0`: text 46092, bss 56476.
+  - NET=1 builds: text identical to before for all 7 variants. 0 lwIP/ENC/HTTP symbols in the NET=0 ELF (138 in NET=1). Host tests pass.
+  - Found by the include-path trick: `bsp/stm32f4xx_it.c` included `enc28j60.h` (EXTI4 handler).
+  - With NET=0 the registry `status` has no `link`/`ip`, `version` has no `lwip`. ENC28J60 stays idle: CS high from `io_spi` open, reset released in `board_init`.
+  - Not done: board run; the 16 KB FreeRTOS heap is unchanged (could shrink once `heap_min` is read on the board).
+  - SQLite on the F411, on paper: 44.7 KB + ~350 KB = ~395 KB of 512 KB flash.

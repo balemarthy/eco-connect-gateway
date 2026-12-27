@@ -26,6 +26,10 @@ SQLite is a complete SQL database engine in one C library, storing a whole datab
 |---|---|---|
 | Code size | about **590 KB** compiled with `-Os` (gcc, 64-bit ARM) | sqlite.org/footprint, read 2026-12-26 |
 | Code size, all features | "less than **900 KiB**" | sqlite.org/about, read 2026-12-26 |
+| Code size, **measured for this chip** | SQLite 3.55.0 amalgamation, `arm-none-eabi-gcc` 13.3.1 `-Os -mcpu=cortex-m4 -mthumb`, `SQLITE_OS_OTHER`, no threads, `MEMSYS5`: **424 KB** code + 6 KB data. With 32 `SQLITE_OMIT_*` options that work on the amalgamation (plus `SQLITE_DQS=0`, `SQLITE_UNTESTABLE`): **348 KB** + 4 KB | compiled 2026-12-27 (object file only, not linked; libc/libgcc and a VFS come on top) |
+| Omit options that need the canonical sources | `OMIT_WINDOWFUNC`, `OMIT_CTE`, `OMIT_TRIGGER`, `OMIT_VIEW` and the other grammar options break the amalgamation build (`'Select' has no member named 'pWinDefn'`) | compiled 2026-12-27 |
+| The whole firmware today, for comparison | `DEMO=none`: about 100 KB flash, of which lwIP about 37 KB code + up to 9 KB strings, 31 KB RAM | map file, 2026-12-27 |
+| The same firmware without networking | `make NET=0`: 44.7 KB flash, 52.4 KB RAM (was 99.7 KB, 90.2 KB) | linker, 2026-12-27 |
 | F411 flash, total | 512 KB, already holding this firmware | [STM32F411RETX_FLASH.ld:17](../../bsp/STM32F411RETX_FLASH.ld#L17) |
 | F411 RAM in use | about 90 KB of 128 KB is `.bss` before SQLite would need a page cache (a 2026-12-19 build, note 18 section 3.4) | note 18 |
 | F767 flash / RAM | 2 MB / 512 KB | note 22 |
