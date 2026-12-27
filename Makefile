@@ -10,6 +10,8 @@
 #   make DEMO=ota OTA_VERIFY=signed  OTA image must carry an ECDSA P-256 signature (build/demo-ota-signed/)
 #   make EXTRA_DEFS="-DNAME=value"   override a setting of app/config/app_config.h
 #   make NET=0      no networking: no lwIP, ENC28J60 or HTTP server (build/nonet/, or build/demo-x-nonet/)
+#   make FATFS=0    no file system: no FatFs or W25Q driver, readings kept in RAM only (build/nofs/)
+#                   (both: make NET=0 FATFS=0 -> build/nonet-nofs/)
 #
 # The toolchain (arm-none-eabi-*) and make must be on PATH. On Windows use build.ps1,
 # which adds the STM32CubeIDE toolchain to PATH for that one call.
@@ -58,6 +60,14 @@ ifeq ($(filter $(NET),0 1),)
 $(error NET=$(NET) is not one of: 0 1)
 endif
 DEFS += -DAPP_NET=$(NET)
+
+# make FATFS=0 : no file system. Leaves out FatFs, its W25Q disk port and the W25Q driver.
+# The storage task keeps only the RAM tail of the last readings (registry "history").
+FATFS ?= 1
+ifeq ($(filter $(FATFS),0 1),)
+$(error FATFS=$(FATFS) is not one of: 0 1)
+endif
+DEFS += -DAPP_FATFS=$(FATFS)
 
 # make DEMO=<name> : one optional demo task (docs/demos/, settings in app/config/app_config.h).
 # DEMO=none (default) adds no define, no source and no include path: the firmware is the plain gateway.
@@ -124,10 +134,6 @@ SRC_IO := \
   app/io/io_spi.c \
   app/io/io_i2c.c
 
-# device drivers on top of the IO layer
-SRC_DRV := \
-  drivers/w25q/w25q.c
-
 SRC_ASM := bsp/startup_stm32f411retx.s
 
 # Third-party code (vendored, unmodified)
@@ -156,7 +162,9 @@ SRC_LWIP := \
   $(LWIP_DIR)/src/netif/ethernet.c \
   $(LWIP_DIR)/contrib/ports/freertos/sys_arch.c
 
-SRC_MW := \
+# File system on the W25Q: our driver and FatFs disk port (left out with FATFS=0)
+SRC_FS := \
+  drivers/w25q/w25q.c \
   middleware/fatfs_port/diskio.c
 
 FATFS_DIR := third_party/fatfs
@@ -172,11 +180,8 @@ INC := \
   -Iapp/registry \
   -Iapp/storage \
   -Iapp/io \
-  -Imiddleware/fatfs_port \
-  -I$(FATFS_DIR)/source \
   -Ibsp \
   -Idrivers \
-  -Idrivers/w25q \
   -I$(HAL_DIR)/Inc \
   -Ithird_party/cmsis/Include \
   -Ithird_party/cmsis/Device/ST/STM32F4xx/Include \
@@ -198,6 +203,19 @@ INC += $(INC_NET)
 else
 SRC_NET  :=
 SRC_LWIP :=
+endif
+
+# File system headers: off the include path with FATFS=0, as for the network
+INC_FS := \
+  -Imiddleware/fatfs_port \
+  -I$(FATFS_DIR)/source \
+  -Idrivers/w25q
+
+ifeq ($(FATFS),1)
+INC += $(INC_FS)
+else
+SRC_FS    :=
+SRC_FATFS :=
 endif
 
 # ---------------------------------------------------------------- demos (make DEMO=...)
@@ -240,9 +258,14 @@ OTA_STORE ?= fatfs
 ifeq ($(DEMO),ota)
 DEFS     += -DAPP_DEMO_OTA=1
 SRC_DEMO += app/ota/ota_crc32.c app/ota/ota_reasm.c app/ota/ota_fsm.c \
-            app/ota/ota_storage_ram.c app/ota/ota_storage_fatfs.c \
+            app/ota/ota_storage_ram.c \
             app/ota/ota_http_msg.c app/ota/ota_http.c app/ota/ota_task.c
 INC      += -Iapp/ota
+ifeq ($(FATFS),1)
+SRC_DEMO += app/ota/ota_storage_fatfs.c
+else ifneq ($(OTA_STORE),ram)
+$(error DEMO=ota with FATFS=0 needs OTA_STORE=ram)
+endif
 ifeq ($(OTA_STORE),ram)
 DEFS     += -DOTA_STORAGE=OTA_STORAGE_RAM
 BUILD    := build/demo-ota-ram
@@ -275,16 +298,23 @@ DEFS += $(EXTRA_DEFS)
 
 LDSCRIPT := bsp/STM32F411RETX_FLASH.ld
 
-# make NET=0 : its own build directory, so objects of the two builds never mix
+# make NET=0 / FATFS=0 : own build directory, so objects of different builds never mix
+PROFILE :=
 ifeq ($(NET),0)
+PROFILE := $(PROFILE)-nonet
+endif
+ifeq ($(FATFS),0)
+PROFILE := $(PROFILE)-nofs
+endif
+ifneq ($(PROFILE),)
 ifeq ($(BUILD),build)
-BUILD := build/nonet
+BUILD := build/$(patsubst -%,%,$(PROFILE))
 else
-BUILD := $(BUILD)-nonet
+BUILD := $(BUILD)$(PROFILE)
 endif
 endif
 
-SRC_C := $(SRC_APP) $(SRC_NET) $(SRC_IO) $(SRC_BSP) $(SRC_DRV) $(SRC_MW) $(SRC_HAL) $(SRC_RTOS) $(SRC_LWIP) \
+SRC_C := $(SRC_APP) $(SRC_NET) $(SRC_IO) $(SRC_BSP) $(SRC_FS) $(SRC_HAL) $(SRC_RTOS) $(SRC_LWIP) \
          $(SRC_FATFS) $(SRC_DEMO) $(SRC_DEMO_3P)
 
 # ---------------------------------------------------------------- flags

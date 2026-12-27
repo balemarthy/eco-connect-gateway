@@ -28,7 +28,9 @@
 #include "net_init.h"
 #include "ota_fsm.h"
 #include "ota_http.h"
-#include "ota_storage_fatfs.h"
+#if OTA_STORAGE == OTA_STORAGE_FATFS
+#include "ota_storage_fatfs.h"      /* FatFs types: not on the path with FATFS=0 */
+#endif
 #include "ota_storage_ram.h"
 #if OTA_VERIFY == OTA_VERIFY_SIGNED
 #include "ota_auth_psa.h"

@@ -10,7 +10,15 @@
 #include "semphr.h"
 #include "task.h"
 
+/* make FATFS=0 builds without FatFs and the W25Q driver: RAM tail only (see the Makefile) */
+#ifndef APP_FATFS
+#define APP_FATFS 1
+#endif
+
+#if APP_FATFS
 #include "ff.h"
+#include "w25q.h"
+#endif
 
 #define LOG_TAG LOG_MOD_FS
 #include "log.h"
@@ -19,7 +27,6 @@
 #include "registry.h"
 #include "storage_task.h"
 #include "supervisor.h"
-#include "w25q.h"
 
 #define STORAGE_STACK_WORDS  768U
 #define STORAGE_PRIORITY     (tskIDLE_PRIORITY + 1U)
@@ -49,13 +56,20 @@ static void             *call_arg;
 static int32_t           call_result;
 static volatile uint8_t  call_state;           /* call_state_t, changed under a critical section */
 
+/* original order kept, so the FATFS=1 image is byte-identical to the one before FATFS=0 */
+#if APP_FATFS
 static FATFS fs;
 static FIL   file;
-static bool  mounted;
+#endif
+static bool  mounted;                 /* stays false with FATFS=0 */
+#if APP_FATFS
 static bool  file_open;
+#endif
 static uint32_t lines;
+#if APP_FATFS
 static uint32_t unsynced;
 static uint32_t write_errors;
+#endif
 static sup_id_t sup_id = SUP_INVALID;
 
 /* RAM tail: newest STORAGE_TAIL readings (ring), guarded by a critical section */
@@ -98,6 +112,7 @@ static const reg_entry_t history_entry = {
     "history", "last readings (RAM tail) and log file state", get_history, NULL, NULL
 };
 
+#if APP_FATFS
 static bool open_log(void)
 {
     FRESULT fr = f_open(&file, STORAGE_FILE, FA_WRITE | FA_OPEN_APPEND);
@@ -167,6 +182,7 @@ static void append(const reading_t *r)
         rotate_if_needed();
     }
 }
+#endif /* APP_FATFS */
 
 /* MSG_CALL: run the job unless the caller gave up before it started */
 static void run_call(void)
@@ -189,12 +205,16 @@ static void storage_task(void *arg)
     (void)arg;
     storage_msg_t m;
 
+#if APP_FATFS
     mounted = mount();
     if (mounted) {
         LOG_I("mounted, %s %lu bytes", STORAGE_FILE, (unsigned long)f_size(&file));
     } else {
         LOG_W("no media, logging off");
     }
+#else
+    LOG_I("built without a file system (FATFS=0), RAM tail only");
+#endif
 
     for (;;) {
         BaseType_t got = xQueueReceive(q, &m, pdMS_TO_TICKS(1000U));
@@ -207,9 +227,11 @@ static void storage_task(void *arg)
             continue;
         }
         tail_push(&m.r);
+#if APP_FATFS
         if (mounted && file_open) {
             append(&m.r);
         }
+#endif
     }
 }
 
