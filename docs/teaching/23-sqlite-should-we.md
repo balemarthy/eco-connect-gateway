@@ -30,6 +30,7 @@ SQLite is a complete SQL database engine in one C library, storing a whole datab
 | Omit options that need the canonical sources | `OMIT_WINDOWFUNC`, `OMIT_CTE`, `OMIT_TRIGGER`, `OMIT_VIEW` and the other grammar options break the amalgamation build (`'Select' has no member named 'pWinDefn'`) | compiled 2026-12-27 |
 | The whole firmware today, for comparison | `DEMO=none`: about 100 KB flash, of which lwIP about 37 KB code + up to 9 KB strings, 31 KB RAM | map file, 2026-12-27 |
 | The same firmware without networking | `make NET=0`: 44.7 KB flash, 52.4 KB RAM (was 99.7 KB, 90.2 KB) | linker, 2026-12-27 |
+| Without networking and file system | `make NET=0 FATFS=0`: 36.7 KB flash, 44.1 KB RAM; `FATFS=0` alone: 91.8 KB, 81.9 KB | linker, 2026-12-28 |
 | F411 flash, total | 512 KB, already holding this firmware | [STM32F411RETX_FLASH.ld:17](../../bsp/STM32F411RETX_FLASH.ld#L17) |
 | F411 RAM in use | about 90 KB of 128 KB is `.bss` before SQLite would need a page cache (a 2026-12-19 build, note 18 section 3.4) | note 18 |
 | F767 flash / RAM | 2 MB / 512 KB | note 22 |

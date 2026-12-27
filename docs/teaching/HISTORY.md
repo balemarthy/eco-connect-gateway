@@ -35,3 +35,15 @@ A short log of each working session, oldest first (new entries go at the end). A
   - With NET=0 the registry `status` has no `link`/`ip`, `version` has no `lwip`. ENC28J60 stays idle: CS high from `io_spi` open, reset released in `board_init`.
   - Not done: board run; the 16 KB FreeRTOS heap is unchanged (could shrink once `heap_min` is read on the board).
   - SQLite on the F411, on paper: 44.7 KB + ~350 KB = ~395 KB of 512 KB flash.
+
+## 2026-12-28
+
+- **Branch:** `feat/net-profile`, commit `dce4579` (pushed, not merged): `make FATFS=0`.
+  - Leaves out FatFs, `middleware/fatfs_port/diskio.c` and the W25Q driver; their include paths too. Storage task keeps the RAM tail; registry `history` reports `"persisted":false`.
+  - `DEMO=ota FATFS=0` needs `OTA_STORE=ram` (error otherwise); `ota_task.c` includes the FatFs store only for the FatFs store.
+  - Build dirs: `build/nofs/`, `build/nonet-nofs/`, `build/demo-x-nofs/`.
+- **Measured (linker, `DEMO=none`, flash / RAM bytes):** normal 99672 / 90216; `FATFS=0` 91760 / 81896; `NET=0` 44728 / 52400; `NET=0 FATFS=0` 36744 / 44080.
+  - `NET=0 FATFS=0` by component (map, strings excluded): app 15.4 KB, FreeRTOS 8.3 KB, ST HAL 5.7 KB, libc 3.6 KB, bsp 1.4 KB.
+- **Checks:** 15 build variants pass; host tests pass (10 suites). FATFS=1 sizes unchanged; `.bin` vs `25e3d97` differs only in 3 `configASSERT` `__LINE__` values.
+- **Lesson (do not re-derive):** link order and the order of `static` variables change `.data`/`.bss` padding (+4/+8 bytes seen) with `-fdata-sections`; keep both to compare images.
+- **Open:** board run of NET=0 and FATFS=0; storage stack (768 words) and 16 KB heap sized for the full build, shrink after reading `heap_min` and stack high-water on the board; `SQLITE=1` profile not started.
