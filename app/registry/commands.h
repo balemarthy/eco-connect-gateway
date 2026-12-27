@@ -6,8 +6,8 @@
  *   interval  rw  {"interval_ms":2000}          set: "100".."60000"
  *   node      rw  {"node":1}                    set: "1".."65535"
  *   log       rw  {"log":{"main":"info",...}}   set: "debug" (all) or "net debug"
- *   status    r   uptime, counters, link, ip, heap
- *   version   r   {"fw":"...","freertos":"...","lwip":"..."}
+ *   status    r   uptime, counters, link, ip, heap (no link, ip with make NET=0)
+ *   version   r   {"fw":"...","freertos":"...","lwip":"..."} (no lwip with make NET=0)
  */
 #ifndef COMMANDS_H
 #define COMMANDS_H

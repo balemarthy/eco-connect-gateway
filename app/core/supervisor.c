@@ -5,14 +5,21 @@
 #include "queue.h"
 #include "task.h"
 
+/* make NET=0 builds without lwIP, the ENC28J60 and the HTTP server (see the Makefile) */
+#ifndef APP_NET
+#define APP_NET 1
+#endif
+
+#if APP_NET
 #include "lwip/tcpip.h"
+#include "net_init.h"
+#endif
 
 #define LOG_TAG LOG_MOD_SUP
 #include "log.h"
 
 #include "gateway_fsm.h"
 #include "iwdg.h"
-#include "net_init.h"
 #include "sup_window.h"
 #include "supervisor.h"
 
@@ -22,7 +29,9 @@ _Static_assert(sizeof(TickType_t) == sizeof(uint32_t), "supervisor expects a 32-
 #define SUP_STACK_WORDS   512U
 #define SUP_PRIORITY      (tskIDLE_PRIORITY + 1U)
 #define SUP_EVENT_DEPTH   16U
+#if APP_NET
 #define SUP_TCPIP_WINDOW  3000U
+#endif
 
 typedef struct {
     const char       *name;
@@ -41,7 +50,9 @@ static QueueHandle_t ev_q;
 
 static gw_fsm_t fsm;
 static volatile gw_state_t cur_state = GW_IDLE;
+#if APP_NET
 static sup_id_t tcpip_id = SUP_INVALID;
+#endif
 
 sup_id_t sup_register(const char *name, uint32_t window_ms)
 {
@@ -78,12 +89,14 @@ gw_state_t gw_state(void)
     return cur_state;
 }
 
+#if APP_NET
 /* runs in the tcpip thread: proves it still processes messages */
 static void tcpip_alive(void *arg)
 {
     (void)arg;
     sup_checkin(tcpip_id);
 }
+#endif
 
 static void apply(gw_event_t ev)
 {
@@ -125,12 +138,14 @@ static void supervisor_task(void *arg)
             apply(GW_EV_REPORT_IDLE);
         }
 
-        /* 2. ask the tcpip thread for a sign of life */
+        /* 2. ask the tcpip thread for a sign of life (no such thread with NET=0) */
+#if APP_NET
         if (tcpip_id != SUP_INVALID) {
             (void)tcpip_try_callback(tcpip_alive, NULL);
         } else if (net_stack_ready()) {
             tcpip_id = sup_register("tcpip", SUP_TCPIP_WINDOW);
         }
+#endif
 
         /* 3. check-ins. A task may check in (or register, as in step 2) after `now` was
          * sampled; sup_window_missed() treats that newer `last` as fresh, not as a wrap. */

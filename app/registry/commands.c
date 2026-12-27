@@ -7,7 +7,15 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+/* make NET=0 builds without lwIP, the ENC28J60 and the HTTP server (see the Makefile) */
+#ifndef APP_NET
+#define APP_NET 1
+#endif
+
+#if APP_NET
 #include "lwip/init.h"
+#include "net_init.h"
+#endif
 
 #define LOG_TAG LOG_MOD_MAIN
 #include "log.h"
@@ -15,7 +23,6 @@
 #include "app_task.h"
 #include "commands.h"
 #include "json_reading.h"
-#include "net_init.h"
 #include "registry.h"
 #include "sensor.h"
 #include "supervisor.h"
@@ -136,16 +143,18 @@ static reg_status_t set_log(const char *v, void *ctx)
 static reg_status_t get_status(json_writer_t *w, void *ctx)
 {
     (void)ctx;
-    char ip[16];
-    net_ip_string(ip, sizeof ip);
     jw_kv_uint(w, "uptime_ms", (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS));
     jw_kv_uint(w, "readings", app_readings_count());
     jw_kv_uint(w, "dropped", sensor_dropped());
     jw_kv_uint(w, "log_dropped", log_dropped());
     jw_kv_str(w, "state", gw_state_name(gw_state()));
     jw_kv_str(w, "sensor", sensor_source_name());
+#if APP_NET
+    char ip[16];
+    net_ip_string(ip, sizeof ip);
     jw_kv_bool(w, "link", net_link_up());
     jw_kv_str(w, "ip", ip);
+#endif
     jw_kv_uint(w, "heap_free", (uint32_t)xPortGetFreeHeapSize());
     jw_kv_uint(w, "heap_min", (uint32_t)xPortGetMinimumEverFreeHeapSize());
     return REG_OK;
@@ -157,7 +166,9 @@ static reg_status_t get_version(json_writer_t *w, void *ctx)
     (void)ctx;
     jw_kv_str(w, "fw", FW_VERSION);
     jw_kv_str(w, "freertos", tskKERNEL_VERSION_NUMBER);
+#if APP_NET
     jw_kv_str(w, "lwip", LWIP_VERSION_STRING);
+#endif
     return REG_OK;
 }
 

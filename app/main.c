@@ -11,6 +11,11 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+/* make NET=0 builds without lwIP, the ENC28J60 and the HTTP server (see the Makefile) */
+#ifndef APP_NET
+#define APP_NET 1
+#endif
+
 #define LOG_TAG LOG_MOD_MAIN
 #include "log.h"
 
@@ -18,9 +23,7 @@
 #include "board.h"
 #include "clock.h"
 #include "commands.h"
-#include "http_server.h"
 #include "iwdg.h"
-#include "net_init.h"
 #include "proto_task.h"
 #include "sensor.h"
 #include "io.h"
@@ -28,6 +31,10 @@
 #include "storage_task.h"
 #include "supervisor.h"
 #include "task_heartbeat.h"
+#if APP_NET
+#include "http_server.h"
+#include "net_init.h"
+#endif
 #if defined(APP_DEMO) && APP_DEMO
 #include "demo.h"                                 /* make DEMO=...: one extra demo task */
 #endif
@@ -55,12 +62,18 @@ int main(void)
     if (io_open("/SPI2/", 0U) == NULL) {          /* bus for the ENC28J60 and the W25Q */
         LOG_E("/SPI2/ open failed");
     }
+#if APP_NET
     net_init();                                   /* tcpip thread adds the ENC28J60 netif */
+#endif
     sensor_start();                               /* sampling timer -> readings queue */
     app_start();                                  /* readings queue -> latest reading */
     storage_start();                              /* W25Q probe, JSON lines, RAM tail for /log */
     proto_start();                                /* framed serial link on USART1 */
+#if APP_NET
     http_server_start();                          /* GET /temp, POST /interval, ... on :80 */
+#else
+    LOG_I("built without networking (NET=0)");
+#endif
     heartbeat_start();
 #if defined(APP_DEMO) && APP_DEMO
     demo_start();                                 /* tcp_echo | mqtt | plusio | ota */

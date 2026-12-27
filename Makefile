@@ -9,6 +9,7 @@
 #   make DEMO=ota OTA_STORE=ram      OTA image in RAM instead of the FatFs file (build/demo-ota-ram/)
 #   make DEMO=ota OTA_VERIFY=signed  OTA image must carry an ECDSA P-256 signature (build/demo-ota-signed/)
 #   make EXTRA_DEFS="-DNAME=value"   override a setting of app/config/app_config.h
+#   make NET=0      no networking: no lwIP, ENC28J60 or HTTP server (build/nonet/, or build/demo-x-nonet/)
 #
 # The toolchain (arm-none-eabi-*) and make must be on PATH. On Windows use build.ps1,
 # which adds the STM32CubeIDE toolchain to PATH for that one call.
@@ -50,6 +51,14 @@ endif
 WATCHDOG ?= 1
 DEFS += -DSUP_USE_IWDG=$(WATCHDOG)
 
+# make NET=0 : no networking. Leaves out lwIP, the ENC28J60 driver and its netif, and the HTTP
+# server. The registry (GET/SET) is still reached over the serial link (app/proto).
+NET ?= 1
+ifeq ($(filter $(NET),0 1),)
+$(error NET=$(NET) is not one of: 0 1)
+endif
+DEFS += -DAPP_NET=$(NET)
+
 # make DEMO=<name> : one optional demo task (docs/demos/, settings in app/config/app_config.h).
 # DEMO=none (default) adds no define, no source and no include path: the firmware is the plain gateway.
 # Each demo builds into its own folder (build/demo-<name>/), so switching never mixes objects.
@@ -58,13 +67,17 @@ DEMOS := none tcp_echo mqtt plusio ota
 ifeq ($(filter $(DEMO),$(DEMOS)),)
 $(error DEMO=$(DEMO) is not one of: $(DEMOS))
 endif
+ifeq ($(NET),0)
+ifneq ($(filter $(DEMO),tcp_echo mqtt ota),)
+$(error DEMO=$(DEMO) needs the network: build it without NET=0)
+endif
+endif
 
 # ---------------------------------------------------------------- sources
 # Our code
 SRC_APP := \
   app/main.c \
   app/log/log.c \
-  app/net/net_init.c \
   app/sensor/sensor_task.c \
   app/core/app_task.c \
   app/core/gateway_fsm.c \
@@ -76,12 +89,19 @@ SRC_APP := \
   app/proto/proto_task.c \
   app/registry/registry.c \
   app/registry/commands.c \
-  app/http/http_response.c \
-  app/http/http_router.c \
-  app/http/http_server.c \
   app/storage/storage_task.c \
   app/rtos_hooks.c \
   app/task_heartbeat.c
+
+# Our networking code (left out with NET=0)
+SRC_NET := \
+  app/net/net_init.c \
+  app/http/http_response.c \
+  app/http/http_router.c \
+  app/http/http_server.c \
+  middleware/lwip_port/port_misc.c \
+  middleware/lwip_port/ethernetif_enc28j60.c \
+  drivers/enc28j60/enc28j60.c
 
 SRC_BSP := \
   bsp/syscalls.c \
@@ -106,8 +126,7 @@ SRC_IO := \
 
 # device drivers on top of the IO layer
 SRC_DRV := \
-  drivers/w25q/w25q.c \
-  drivers/enc28j60/enc28j60.c
+  drivers/w25q/w25q.c
 
 SRC_ASM := bsp/startup_stm32f411retx.s
 
@@ -138,8 +157,6 @@ SRC_LWIP := \
   $(LWIP_DIR)/contrib/ports/freertos/sys_arch.c
 
 SRC_MW := \
-  middleware/lwip_port/port_misc.c \
-  middleware/lwip_port/ethernetif_enc28j60.c \
   middleware/fatfs_port/diskio.c
 
 FATFS_DIR := third_party/fatfs
@@ -148,29 +165,40 @@ SRC_FATFS := $(FATFS_DIR)/source/ff.c
 INC := \
   -Iapp \
   -Iapp/log \
-  -Iapp/net \
   -Iapp/sensor \
   -Iapp/core \
   -Iapp/json \
   -Iapp/proto \
   -Iapp/registry \
-  -Iapp/http \
   -Iapp/storage \
   -Iapp/io \
   -Imiddleware/fatfs_port \
   -I$(FATFS_DIR)/source \
-  -Imiddleware/lwip_port \
   -Ibsp \
   -Idrivers \
-  -Idrivers/enc28j60 \
   -Idrivers/w25q \
   -I$(HAL_DIR)/Inc \
   -Ithird_party/cmsis/Include \
   -Ithird_party/cmsis/Device/ST/STM32F4xx/Include \
   -I$(RTOS_DIR)/include \
-  -I$(RTOS_DIR)/portable/GCC/ARM_CM4F \
+  -I$(RTOS_DIR)/portable/GCC/ARM_CM4F
+
+# Networking headers: with NET=0 they are not on the include path, so any stray
+# #include of an lwIP or HTTP header fails the build instead of linking dead code.
+INC_NET := \
+  -Iapp/net \
+  -Iapp/http \
+  -Imiddleware/lwip_port \
+  -Idrivers/enc28j60 \
   -I$(LWIP_DIR)/src/include \
   -I$(LWIP_DIR)/contrib/ports/freertos/include
+
+ifeq ($(NET),1)
+INC += $(INC_NET)
+else
+SRC_NET  :=
+SRC_LWIP :=
+endif
 
 # ---------------------------------------------------------------- demos (make DEMO=...)
 # SRC_DEMO: our demo code; SRC_DEMO_3P: vendored code a demo needs. Both empty for DEMO=none.
@@ -247,8 +275,17 @@ DEFS += $(EXTRA_DEFS)
 
 LDSCRIPT := bsp/STM32F411RETX_FLASH.ld
 
-SRC_C := $(SRC_APP) $(SRC_IO) $(SRC_BSP) $(SRC_DRV) $(SRC_MW) $(SRC_HAL) $(SRC_RTOS) $(SRC_LWIP) $(SRC_FATFS) \
-         $(SRC_DEMO) $(SRC_DEMO_3P)
+# make NET=0 : its own build directory, so objects of the two builds never mix
+ifeq ($(NET),0)
+ifeq ($(BUILD),build)
+BUILD := build/nonet
+else
+BUILD := $(BUILD)-nonet
+endif
+endif
+
+SRC_C := $(SRC_APP) $(SRC_NET) $(SRC_IO) $(SRC_BSP) $(SRC_DRV) $(SRC_MW) $(SRC_HAL) $(SRC_RTOS) $(SRC_LWIP) \
+         $(SRC_FATFS) $(SRC_DEMO) $(SRC_DEMO_3P)
 
 # ---------------------------------------------------------------- flags
 OPT    := -Os -g3

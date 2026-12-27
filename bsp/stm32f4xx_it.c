@@ -9,7 +9,14 @@
 #include "stm32f4xx_it.h"
 
 #include "board.h"
+
+/* make NET=0 leaves out the ENC28J60 driver (see the Makefile) */
+#ifndef APP_NET
+#define APP_NET 1
+#endif
+#if APP_NET
 #include "enc28j60.h"
+#endif
 
 void NMI_Handler(void)
 {
@@ -46,7 +53,10 @@ void DebugMon_Handler(void)
 {
 }
 
-/* ENC28J60 INT (PC4, falling edge): only wakes the network task. */
+#if APP_NET
+/* ENC28J60 INT (PC4, falling edge): only wakes the network task.
+ * With NET=0 nothing enables EXTI4 (only the driver calls board_enc_int_enable()),
+ * so the vector keeps its weak alias to Default_Handler. */
 void EXTI4_IRQHandler(void)
 {
     if (__HAL_GPIO_EXTI_GET_IT(BOARD_ENC_INT_PIN) != 0U) {
@@ -54,3 +64,4 @@ void EXTI4_IRQHandler(void)
         enc28j60_int_isr();
     }
 }
+#endif
