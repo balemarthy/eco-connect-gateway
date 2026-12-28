@@ -12,6 +12,8 @@
 #   make NET=0      no networking: no lwIP, ENC28J60 or HTTP server (build/nonet/, or build/demo-x-nonet/)
 #   make FATFS=0    no file system: no FatFs or W25Q driver, readings kept in RAM only (build/nofs/)
 #                   (both: make NET=0 FATFS=0 -> build/nonet-nofs/)
+#   make SQLITE=1   add SQLite 3.55.0: in-memory database of the last readings, registry key "db"
+#                   (build/sqlite/, or e.g. build/nonet-nofs-sqlite/; fits the F411 RAM only with NET=0)
 #
 # The toolchain (arm-none-eabi-*) and make must be on PATH. On Windows use build.ps1,
 # which adds the STM32CubeIDE toolchain to PATH for that one call.
@@ -68,6 +70,15 @@ ifeq ($(filter $(FATFS),0 1),)
 $(error FATFS=$(FATFS) is not one of: 0 1)
 endif
 DEFS += -DAPP_FATFS=$(FATFS)
+
+# make SQLITE=1 : SQLite 3.55.0 (third_party/sqlite) with an in-memory table of the last readings,
+# owned by the storage task (app/db/). Options: app/db/sqlite_cfg.h. Adds ~48 KB RAM (heap)
+# and +3 KB storage stack, so on the F411 it needs NET=0.
+SQLITE ?= 0
+ifeq ($(filter $(SQLITE),0 1),)
+$(error SQLITE=$(SQLITE) is not one of: 0 1)
+endif
+DEFS += -DAPP_SQLITE=$(SQLITE)
 
 # make DEMO=<name> : one optional demo task (docs/demos/, settings in app/config/app_config.h).
 # DEMO=none (default) adds no define, no source and no include path: the firmware is the plain gateway.
@@ -218,6 +229,15 @@ SRC_FS    :=
 SRC_FATFS :=
 endif
 
+# SQLite (only with SQLITE=1): our database module and VFS, and the vendored amalgamation
+SRC_DB :=
+SRC_SQLITE :=
+ifeq ($(SQLITE),1)
+SRC_DB     := app/db/reading_db.c app/db/sqlite_os.c
+SRC_SQLITE := third_party/sqlite/sqlite3.c
+INC        += -Iapp/db -Ithird_party/sqlite
+endif
+
 # ---------------------------------------------------------------- demos (make DEMO=...)
 # SRC_DEMO: our demo code; SRC_DEMO_3P: vendored code a demo needs. Both empty for DEMO=none.
 SRC_DEMO :=
@@ -306,6 +326,9 @@ endif
 ifeq ($(FATFS),0)
 PROFILE := $(PROFILE)-nofs
 endif
+ifeq ($(SQLITE),1)
+PROFILE := $(PROFILE)-sqlite
+endif
 ifneq ($(PROFILE),)
 ifeq ($(BUILD),build)
 BUILD := build/$(patsubst -%,%,$(PROFILE))
@@ -315,7 +338,7 @@ endif
 endif
 
 SRC_C := $(SRC_APP) $(SRC_NET) $(SRC_IO) $(SRC_BSP) $(SRC_FS) $(SRC_HAL) $(SRC_RTOS) $(SRC_LWIP) \
-         $(SRC_FATFS) $(SRC_DEMO) $(SRC_DEMO_3P)
+         $(SRC_FATFS) $(SRC_DB) $(SRC_SQLITE) $(SRC_DEMO) $(SRC_DEMO_3P)
 
 # ---------------------------------------------------------------- flags
 OPT    := -Os -g3
@@ -354,6 +377,10 @@ $(BUILD)/$(MQTT_DIR)/%.o: CFLAGS += -DNDEBUG
 # the vendored crypto library is built with its own warning level (-w): it is not our code
 $(BUILD)/third_party/mbedtls/%.o: CFLAGS += -w
 $(BUILD)/app/mbedtls/generated/%.o: CFLAGS += -w
+
+# SQLite: its own warning level too, and our options forced in (sqlite3.c is never edited)
+$(BUILD)/third_party/sqlite/%.o: CFLAGS += -w -include app/db/sqlite_cfg.h
+$(BUILD)/third_party/sqlite/sqlite3.o: app/db/sqlite_cfg.h
 
 $(BUILD)/%.o: %.s Makefile
 	@echo "AS  $<"

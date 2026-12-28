@@ -16,6 +16,10 @@
 #include "lwip/init.h"
 #include "net_init.h"
 #endif
+#if defined(APP_SQLITE) && APP_SQLITE
+#include "sqlite_cfg.h"
+#include "sqlite3.h"
+#endif
 
 #define LOG_TAG LOG_MOD_MAIN
 #include "log.h"
@@ -168,6 +172,9 @@ static reg_status_t get_version(json_writer_t *w, void *ctx)
     jw_kv_str(w, "freertos", tskKERNEL_VERSION_NUMBER);
 #if APP_NET
     jw_kv_str(w, "lwip", LWIP_VERSION_STRING);
+#endif
+#if defined(APP_SQLITE) && APP_SQLITE
+    jw_kv_str(w, "sqlite", SQLITE_VERSION);
 #endif
     return REG_OK;
 }

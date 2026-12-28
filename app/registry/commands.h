@@ -7,7 +7,7 @@
  *   node      rw  {"node":1}                    set: "1".."65535"
  *   log       rw  {"log":{"main":"info",...}}   set: "debug" (all) or "net debug"
  *   status    r   uptime, counters, link, ip, heap (no link, ip with make NET=0)
- *   version   r   {"fw":"...","freertos":"...","lwip":"..."} (no lwip with make NET=0)
+ *   version   r   {"fw":"...","freertos":"...","lwip":"..."} (no lwip with make NET=0; sqlite with make SQLITE=1)
  */
 #ifndef COMMANDS_H
 #define COMMANDS_H

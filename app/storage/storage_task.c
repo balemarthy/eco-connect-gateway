@@ -20,6 +20,14 @@
 #include "w25q.h"
 #endif
 
+/* make SQLITE=1 adds an in-memory SQLite database of the last readings (app/db/) */
+#ifndef APP_SQLITE
+#define APP_SQLITE 0
+#endif
+#if APP_SQLITE
+#include "reading_db.h"
+#endif
+
 #define LOG_TAG LOG_MOD_FS
 #include "log.h"
 
@@ -28,7 +36,12 @@
 #include "storage_task.h"
 #include "supervisor.h"
 
+#if APP_SQLITE
+/* the SQLite workload used 4.3 KB of stack on a Cortex-M4 (QEMU mps2-an386, 2026-12-28) */
+#define STORAGE_STACK_WORDS  1536U
+#else
 #define STORAGE_STACK_WORDS  768U
+#endif
 #define STORAGE_PRIORITY     (tskIDLE_PRIORITY + 1U)
 #define STORAGE_QUEUE_DEPTH  8U
 
@@ -111,6 +124,68 @@ static reg_status_t get_history(json_writer_t *w, void *ctx)
 static const reg_entry_t history_entry = {
     "history", "last readings (RAM tail) and log file state", get_history, NULL, NULL
 };
+
+#if APP_SQLITE
+/* ---------------------------------------------------------------- SQLite (make SQLITE=1)
+ * Only this task calls SQLite (SQLITE_THREADSAFE 0). The registry getter runs in the
+ * caller's task, so it hands the query to this task with storage_call(). */
+static _Alignas(8) uint8_t db_heap[READING_DB_HEAP_BYTES];   /* SQLite's whole heap */
+static bool     db_open;
+static uint32_t db_errors;          /* failed inserts */
+
+typedef struct {
+    reading_db_summary_t sum;
+    reading_db_stats_t   st;
+    uint32_t             insert_errors;
+    uint32_t             stack_free_words;
+} db_report_t;
+
+/* runs in the storage task (storage_call) */
+static int32_t db_report_job(void *arg)
+{
+    db_report_t *rep = (db_report_t *)arg;
+    if (!db_open || !reading_db_summary(&rep->sum)) {
+        return 0;
+    }
+    reading_db_stats(&rep->st);
+    rep->insert_errors = db_errors;
+    rep->stack_free_words = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    return 1;
+}
+
+/* registry "db": {"rows":256,"errors":0,"min":21.50,"max":26.10,"avg":24.02,"first_seq":744,
+   "last_seq":999,"insert_errors":0,"heap_size":49152,"heap_used":...,"heap_peak":...,
+   "stack_free_words":...} - min/max/avg in degC, computed by SQL over the stored rows */
+static reg_status_t get_db(json_writer_t *w, void *ctx)
+{
+    (void)ctx;
+    db_report_t rep;
+    int32_t ok = 0;
+    memset(&rep, 0, sizeof rep);
+    if (!storage_call(db_report_job, &rep, &ok, 1000U) || ok == 0) {
+        return REG_ERR_NO_DATA;
+    }
+    jw_kv_uint(w, "rows", rep.sum.rows);
+    jw_kv_uint(w, "errors", rep.sum.errors);
+    if (rep.sum.rows > 0U) {
+        jw_kv_fixed2(w, "min", rep.sum.min_centi);
+        jw_kv_fixed2(w, "max", rep.sum.max_centi);
+        jw_kv_fixed2(w, "avg", rep.sum.avg_centi);
+        jw_kv_uint(w, "first_seq", rep.sum.first_seq);
+        jw_kv_uint(w, "last_seq", rep.sum.last_seq);
+    }
+    jw_kv_uint(w, "insert_errors", rep.insert_errors);
+    jw_kv_uint(w, "heap_size", rep.st.heap_size);
+    jw_kv_uint(w, "heap_used", rep.st.heap_used);
+    jw_kv_uint(w, "heap_peak", rep.st.heap_peak);
+    jw_kv_uint(w, "stack_free_words", rep.stack_free_words);
+    return REG_OK;
+}
+
+static const reg_entry_t db_entry = {
+    "db", "SQLite readings: rows, min/max/avg, heap, stack", get_db, NULL, NULL
+};
+#endif /* APP_SQLITE */
 
 #if APP_FATFS
 static bool open_log(void)
@@ -215,6 +290,15 @@ static void storage_task(void *arg)
 #else
     LOG_I("built without a file system (FATFS=0), RAM tail only");
 #endif
+#if APP_SQLITE
+    db_open = reading_db_open(db_heap, (uint32_t)sizeof db_heap);
+    if (db_open) {
+        LOG_I("SQLite in RAM, last %u readings, heap %u bytes", (unsigned)READING_DB_MAX_ROWS,
+              (unsigned)sizeof db_heap);
+    } else {
+        LOG_E("SQLite open failed");
+    }
+#endif
 
     for (;;) {
         BaseType_t got = xQueueReceive(q, &m, pdMS_TO_TICKS(1000U));
@@ -227,6 +311,13 @@ static void storage_task(void *arg)
             continue;
         }
         tail_push(&m.r);
+#if APP_SQLITE
+        if (db_open && !reading_db_insert(&m.r)) {
+            if (db_errors++ == 0U) {
+                LOG_E("SQLite insert failed");          /* once; registry "db" counts them */
+            }
+        }
+#endif
 #if APP_FATFS
         if (mounted && file_open) {
             append(&m.r);
@@ -243,6 +334,9 @@ void storage_start(void)
     call_done = xSemaphoreCreateBinaryStatic(&call_done_buf);
     configASSERT(call_lock != NULL && call_done != NULL);
     (void)registry_register(&history_entry);
+#if APP_SQLITE
+    (void)registry_register(&db_entry);
+#endif
     sup_id = sup_register("storage", 30000U);        /* formatting a blank chip takes a while */
     TaskHandle_t h = xTaskCreateStatic(storage_task, "storage", STORAGE_STACK_WORDS, NULL, STORAGE_PRIORITY,
                                        task_stack, &task_tcb);

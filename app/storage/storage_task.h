@@ -5,6 +5,8 @@
  * No media (no chip, or the W25Q data path not written yet): the task logs
  * "no media, logging off" once and keeps serving the RAM tail.
  * make FATFS=0 builds it without FatFs and the W25Q driver: RAM tail only.
+ * make SQLITE=1 adds the readings database (app/db/reading_db.h) and the registry
+ * key "db"; this task is its only user.
  * Only this task touches FatFs, so FatFs runs without re-entrancy locks. Another task
  * that needs the file system (the OTA FatFs store) hands a job to storage_call(), which
  * runs it here.
