@@ -47,3 +47,15 @@ A short log of each working session, oldest first (new entries go at the end). A
 - **Checks:** 15 build variants pass; host tests pass (10 suites). FATFS=1 sizes unchanged; `.bin` vs `25e3d97` differs only in 3 `configASSERT` `__LINE__` values.
 - **Lesson (do not re-derive):** link order and the order of `static` variables change `.data`/`.bss` padding (+4/+8 bytes seen) with `-fdata-sections`; keep both to compare images.
 - **Open:** board run of NET=0 and FATFS=0; storage stack (768 words) and 16 KB heap sized for the full build, shrink after reading `heap_min` and stack high-water on the board; `SQLITE=1` profile not started.
+- **`make SQLITE=1`**, commit `cadbcca` on `feat/net-profile` (pushed, not merged).
+  - SQLite 3.55.0 amalgamation vendored in `third_party/sqlite/` (zip SHA3-256 `d1ae05ff...4214` matches sqlite.org). Options `app/db/sqlite_cfg.h` (forced with `-include`); VFS that opens no files `app/db/sqlite_os.c`; `app/db/reading_db.c`: `:memory:` table, last 256 readings, 3 prepared statements.
+  - Storage task is the only SQLite user; registry `db` via `storage_call()` (rows, min/max/avg, heap, stack free); `version` adds `sqlite`.
+  - Measured (linker, flash / RAM B): `NET=0 FATFS=0 SQLITE=1` 395128 / 101552; `NET=0 SQLITE=1` 403112 / 109872; with network: RAM overflow 16616 B (FATFS=0: 8296 B).
+  - Cortex-M4 (QEMU `mps2-an386`, `tools/qemu_m4/run.sh`): smallest heap 37 KB, stack 4280 B -> heap 48 KB, storage stack 768 -> 1536 words. Host test `tests/test_db.c`: needs 42 KB (64-bit).
+- **Facts established (do not re-derive):**
+  - memsys5 rounds to powers of two: 1 KB page + header = 2 KB block; 512-byte pages cost 11 KB less heap (host).
+  - `SQLITE_OMIT_DATETIME_FUNCS` keeps `current_*` on newlib `gmtime`/`strftime` -> `malloc`, tz code, `abort`. Leaving the option out: 2.9 KB smaller, SQLite needs only `mem*`/`str*`.
+  - `configASSERT` `__LINE__` > 255 needs `mov.w` (4 B) instead of `movs` (2 B): +16 B with no logic change.
+  - `pthread_attr_setstack` needs page-aligned stacks on macOS; host stack test dropped (also not portable to MSYS2).
+- **Note 23:** dated correction added: SQLite fits the F411 without networking; not with it.
+- **Open:** board run (`db` heap_peak, stack_free_words); file VFS (LittleFS first, wear); `SQLITE_MAX_EXPR_DEPTH=0` only safe for fixed SQL.
